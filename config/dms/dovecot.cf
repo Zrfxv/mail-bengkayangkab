@@ -1,0 +1,2 @@
+# Izinkan koneksi paralel (Roundcube, ponsel, dan imapsync)
+mail_max_userip_connections = 50

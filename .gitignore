@@ -1,0 +1,20 @@
+# Rahasia dan data runtime, jangan pernah di-commit
+.env
+data/
+backups/
+*.log
+
+# Data akun nyata
+migration/*.csv
+!migration/*.csv.example
+migration/logs/
+
+# File sensitif DMS
+config/dms/postfix-accounts.cf
+config/dms/postfix-virtual.cf
+config/dms/dovecot-quotas.cf
+config/dms/opendkim/
+config/dms/rspamd/dkim/
+
+# Logo asli instansi (opsional, jika tidak ingin di-commit)
+# branding/logo.png

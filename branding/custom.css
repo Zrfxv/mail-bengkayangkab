@@ -1,0 +1,6 @@
+/* Penyesuaian tampilan Elastic. Ubah warna sesuai identitas instansi. */
+:root { --brand-color: #0b5394; }
+#login-form .formcontent { border-top: 4px solid var(--brand-color); }
+.button.mainaction, .btn.btn-primary { background-color: var(--brand-color); border-color: var(--brand-color); }
+#layout-menu .task-menu-button.selected, #taskmenu a.selected { color: var(--brand-color); }
+.header-title, .logo-box img { max-height: 56px; }

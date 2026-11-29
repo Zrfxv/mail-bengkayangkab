@@ -1,0 +1,3 @@
+email,old_password,new_password,quota_mb
+admin@bengkayangkab.go.id,PASSWORD_LAMA_1,PASSWORD_BARU_1,2048
+contoh@bengkayangkab.go.id,PASSWORD_LAMA_2,PASSWORD_BARU_2,1024

@@ -1,0 +1,111 @@
+# Stack email bengkayangkab.go.id: docker-mailserver + Roundcube + Caddy
+# Dioptimalkan untuk RAM 2 GB (ClamAV mati, Rspamd aktif).
+name: mail-bengkayangkab
+
+services:
+  mailserver:
+    image: ghcr.io/docker-mailserver/docker-mailserver:14
+    container_name: mailserver
+    hostname: ${MAIL_HOSTNAME:?isi MAIL_HOSTNAME di .env}
+    domainname: ${DOMAIN:?isi DOMAIN di .env}
+    restart: unless-stopped
+    stop_grace_period: 1m
+    mem_limit: ${MEM_MAILSERVER:-1024m}
+    ports:
+      - "25:25"     # SMTP antar server
+      - "465:465"   # SMTPS
+      - "587:587"   # Submission
+      - "993:993"   # IMAPS
+    volumes:
+      - ./data/mail-data:/var/mail
+      - ./data/mail-state:/var/mail-state
+      - ./data/mail-logs:/var/log/mail
+      - ./config/dms:/tmp/docker-mailserver
+      - ./data/certs:/certs:ro
+      - /etc/localtime:/etc/localtime:ro
+    environment:
+      TZ: ${TZ:-Asia/Pontianak}
+      OVERRIDE_HOSTNAME: ${MAIL_HOSTNAME}
+      LOG_LEVEL: info
+      # Sertifikat disalin dari Caddy oleh scripts/sync-certs.sh
+      SSL_TYPE: manual
+      SSL_CERT_PATH: /certs/fullchain.pem
+      SSL_KEY_PATH: /certs/privkey.pem
+      # Hemat RAM
+      ENABLE_CLAMAV: 0
+      ENABLE_SPAMASSASSIN: 0
+      ENABLE_RSPAMD: 1
+      ENABLE_RSPAMD_REDIS: 1
+      RSPAMD_LEARN: 1
+      MOVE_SPAM_TO_JUNK: 1
+      ENABLE_OPENDKIM: 0
+      ENABLE_OPENDMARC: 0
+      ENABLE_POLICYD_SPF: 0
+      ENABLE_POSTGREY: 0
+      ENABLE_AMAVIS: 0
+      ENABLE_FAIL2BAN: 1
+      ENABLE_MANAGESIEVE: 1
+      ENABLE_QUOTAS: 1
+      ENABLE_POP3: 0
+      ENABLE_IMAP: 1
+      POSTFIX_MESSAGE_SIZE_LIMIT: ${MESSAGE_SIZE_LIMIT:-26214400}
+      POSTMASTER_ADDRESS: ${ADMIN_EMAIL}
+      ONE_DIR: 1
+      PERMIT_DOCKER: none
+      SPOOF_PROTECTION: 1
+    cap_add:
+      - NET_ADMIN   # diperlukan fail2ban
+    healthcheck:
+      test: ["CMD-SHELL", "ss --listening --tcp | grep -P 'LISTEN.+:smtp' || exit 1"]
+      timeout: 5s
+      retries: 5
+    networks: [mailnet]
+
+  roundcube:
+    image: roundcube/roundcubemail:1.6.9-apache
+    container_name: roundcube
+    restart: unless-stopped
+    mem_limit: ${MEM_ROUNDCUBE:-256m}
+    depends_on:
+      - mailserver
+    volumes:
+      - ./data/roundcube/db:/var/roundcube/db
+      - ./config/roundcube/custom.inc.php:/var/roundcube/config/custom.inc.php:ro
+      - ./config/roundcube/plugins/branding:/var/www/html/plugins/branding:ro
+      - ./branding:/var/www/html/branding:ro
+    environment:
+      TZ: ${TZ:-Asia/Pontianak}
+      ROUNDCUBEMAIL_DB_TYPE: sqlite
+      ROUNDCUBEMAIL_DEFAULT_HOST: tls://mailserver
+      ROUNDCUBEMAIL_DEFAULT_PORT: 143
+      ROUNDCUBEMAIL_SMTP_SERVER: tls://mailserver
+      ROUNDCUBEMAIL_SMTP_PORT: 587
+      ROUNDCUBEMAIL_USERNAME_DOMAIN: ${DOMAIN}
+      ROUNDCUBEMAIL_SKIN: elastic
+      ROUNDCUBEMAIL_PLUGINS: archive,zipdownload,managesieve,branding
+      ROUNDCUBEMAIL_UPLOAD_MAX_FILESIZE: ${ROUNDCUBE_UPLOAD_MAX:-25M}
+      ROUNDCUBE_DES_KEY: ${ROUNDCUBE_DES_KEY:?isi ROUNDCUBE_DES_KEY di .env}
+      ROUNDCUBE_DOMAIN: ${DOMAIN}
+    networks: [mailnet]
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: caddy
+    restart: unless-stopped
+    mem_limit: ${MEM_CADDY:-96m}
+    depends_on:
+      - roundcube
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      MAIL_HOSTNAME: ${MAIL_HOSTNAME}
+      CADDY_TLS: ${CADDY_TLS:-internal}
+    volumes:
+      - ./config/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./data/caddy:/data
+    networks: [mailnet]
+
+networks:
+  mailnet:
+    driver: bridge

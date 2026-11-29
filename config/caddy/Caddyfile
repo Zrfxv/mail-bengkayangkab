@@ -1,0 +1,15 @@
+{$MAIL_HOSTNAME} {
+	# CADDY_TLS=internal untuk uji, atau alamat email untuk Let's Encrypt
+	tls {$CADDY_TLS}
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "same-origin"
+	}
+	request_body {
+		max_size 30MB
+	}
+	reverse_proxy roundcube:80
+}
