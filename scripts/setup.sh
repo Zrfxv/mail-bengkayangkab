@@ -52,7 +52,7 @@ for _ in $(seq 1 30); do
 done
 sleep 20
 
-if ! ls config/dms/opendkim/keys/*/mail.private config/dms/rspamd/dkim/*.private >/dev/null 2>&1; then
+if [[ -z "$(find config/dms/rspamd/dkim config/dms/opendkim/keys -type f 2>/dev/null | head -1)" ]]; then
   log "Membuat kunci DKIM..."
   docker exec mailserver setup config dkim domain "$DOMAIN" keysize 2048 selector mail
 fi
@@ -65,7 +65,7 @@ else
 fi
 
 IP=$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null || echo "IP_PUBLIK_SERVER")
-dkim_file=$(ls config/dms/rspamd/dkim/*mail.public.dns.txt config/dms/opendkim/keys/"$DOMAIN"/mail.txt 2>/dev/null | head -1 || true)
+dkim_file=$(find config/dms/rspamd/dkim config/dms/opendkim/keys -type f \( -name "*public.dns.txt" -o -name mail.txt \) 2>/dev/null | head -1 || true)
 
 cat <<TXT
 
