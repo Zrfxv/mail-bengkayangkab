@@ -7,6 +7,17 @@ cd "$ROOT_DIR"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
+# Tunggu kontainer berstatus healthy (maks $2 detik, bawaan 180)
+wait_healthy() {
+  local name=$1 max=${2:-180} waited=0 st
+  while (( waited < max )); do
+    st=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$name" 2>/dev/null || echo none)
+    [[ "$st" == "healthy" ]] && return 0
+    sleep 5; waited=$((waited+5))
+  done
+  die "Kontainer $name belum healthy setelah ${max} detik. Lihat: docker compose logs $name"
+}
+
 command -v docker >/dev/null || die "Docker belum terpasang."
 docker compose version >/dev/null 2>&1 || die "Plugin docker compose belum terpasang."
 
@@ -35,7 +46,9 @@ chown -R 33:33 data/roundcube/db 2>/dev/null || chmod 777 data/roundcube/db
 
 docker compose --env-file .env config -q
 log "Menjalankan Caddy dan Roundcube dahulu untuk menghasilkan sertifikat..."
-docker compose up -d caddy roundcube
+# --no-deps: mailserver belum boleh jalan karena sertifikat belum ada
+docker compose up -d --no-deps roundcube
+docker compose up -d --no-deps caddy
 
 log "Menunggu sertifikat Caddy (maks 90 detik)..."
 for _ in $(seq 1 18); do
@@ -46,15 +59,15 @@ done
 
 log "Menjalankan mailserver..."
 docker compose up -d mailserver
-for _ in $(seq 1 30); do
-  [[ "$(docker inspect -f '{{.State.Running}}' mailserver 2>/dev/null)" == "true" ]] && break
-  sleep 2
-done
-sleep 20
+wait_healthy mailserver
 
 if [[ -z "$(find config/dms/rspamd/dkim config/dms/opendkim/keys -type f 2>/dev/null | head -1)" ]]; then
   log "Membuat kunci DKIM..."
   docker exec mailserver setup config dkim domain "$DOMAIN" keysize 2048 selector mail
+  # Rspamd membaca konfigurasi DKIM saat start, jadi mailserver dimulai ulang
+  log "Memulai ulang mailserver agar kunci DKIM aktif..."
+  docker restart mailserver >/dev/null
+  wait_healthy mailserver
 fi
 
 # Alias postmaster ke admin (hanya jika akun admin ada)

@@ -49,7 +49,7 @@ fi
 if (( ! dry )); then
   mkdir -p "$logdir"
   tmp=$(mktemp -d)
-  chmod 755 "$tmp"  # imapsync di kontainer berjalan sebagai user non-root
+  chmod 700 "$tmp"  # kontainer dijalankan dengan uid pengguna ini (--user) agar bisa membaca file 600
 fi
 
 n=0; ok=0; fail=0
@@ -58,6 +58,10 @@ while IFS=, read -r email oldpw newpw _quota _rest || [[ -n "${email:-}" ]]; do
   email=${email//$'\r'/}; oldpw=${oldpw//$'\r'/}; newpw=${newpw//$'\r'/}
   (( n == 1 )) && continue
   [[ -z "$email" || "$email" == \#* ]] && continue
+  if [[ -n "${_rest:-}" ]]; then
+    echo "Baris $n dilewati (kolom lebih dari empat, password mengandung koma?): $email" >&2
+    fail=$((fail+1)); continue
+  fi
   if [[ ! "$email" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$ ]] || [[ -z "$oldpw" || -z "$newpw" ]]; then
     echo "Baris $n dilewati (data tidak lengkap): $email" >&2
     fail=$((fail+1)); continue
@@ -67,9 +71,9 @@ while IFS=, read -r email oldpw newpw _quota _rest || [[ -n "${email:-}" ]]; do
     ok=$((ok+1)); continue
   fi
   # Password lewat file agar tidak tampil di daftar proses
-  printf '%s' "$oldpw" > "$tmp/p1"; printf '%s' "$newpw" > "$tmp/p2"; chmod 644 "$tmp/p1" "$tmp/p2"
+  printf '%s' "$oldpw" > "$tmp/p1"; printf '%s' "$newpw" > "$tmp/p2"; chmod 600 "$tmp/p1" "$tmp/p2"
   log "[$mode] $email"
-  if docker run --rm --network host -v "$tmp:/pw:ro" gilleslamiral/imapsync imapsync \
+  if docker run --rm --user "$(id -u):$(id -g)" --network host -v "$tmp:/pw:ro" gilleslamiral/imapsync imapsync \
       "${args[@]}" --user1 "$email" --passfile1 /pw/p1 --user2 "$email" --passfile2 /pw/p2 \
       >"$logdir/$email.log" 2>&1; then
     ok=$((ok+1))

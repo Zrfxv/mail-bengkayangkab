@@ -51,6 +51,8 @@ Catatan: Docker memasang aturan iptables sendiri sehingga port yang dipublikasik
 
 fail2ban aktif di dalam mailserver (`ENABLE_FAIL2BAN: 1`) dan butuh `NET_ADMIN`. Lihat status: `docker exec mailserver fail2ban-client status`. Di LXC, modul iptables perlu tersedia dari host.
 
+Semua login webmail tampil di Dovecot dari satu IP kontainer Roundcube. Karena itu subnet `mailnet` dipatok ke `172.28.0.0/24` di `docker-compose.yml` dan dimasukkan ke `ignoreip` di `config/dms/fail2ban-jail.cf`. Jika subnet diubah, ubah keduanya. Serangan tebak password lewat webmail tidak diblokir fail2ban, jadi gunakan password kuat.
+
 ## Rahasia
 
 - Semua rahasia di `.env` (izin 600), tidak di-commit.

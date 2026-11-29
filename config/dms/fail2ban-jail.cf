@@ -1,0 +1,5 @@
+# Jangan blokir localhost dan jaringan Docker mailnet (docker-compose.yml).
+# Semua login webmail tampil dari IP kontainer Roundcube; tanpa ini beberapa
+# kegagalan login bisa memblokir seluruh pengguna webmail.
+[DEFAULT]
+ignoreip = 127.0.0.1/8 ::1 172.28.0.0/24

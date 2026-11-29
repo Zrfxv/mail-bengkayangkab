@@ -57,8 +57,10 @@ services:
       - NET_ADMIN   # diperlukan fail2ban
     healthcheck:
       test: ["CMD-SHELL", "ss --listening --tcp | grep -P 'LISTEN.+:smtp' || exit 1"]
+      interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 60s
     networks: [mailnet]
 
   roundcube:
@@ -109,3 +111,7 @@ services:
 networks:
   mailnet:
     driver: bridge
+    ipam:
+      config:
+        # Subnet dipatok agar bisa masuk ignoreip fail2ban (config/dms/fail2ban-jail.cf)
+        - subnet: 172.28.0.0/24

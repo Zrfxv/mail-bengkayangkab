@@ -8,4 +8,5 @@ dan tidak di-commit (berisi data akun dan kunci): `postfix-accounts.cf`,
 - Kunci DKIM dibuat oleh `scripts/setup.sh` (`setup config dkim`).
 - Batas ukuran pesan diatur lewat `MESSAGE_SIZE_LIMIT` di `.env`.
 - Kuota per akun diatur lewat kolom `quota_mb` di CSV akun.
-- Alias postmaster dibuat oleh `scripts/setup.sh`.
+- `fail2ban-jail.cf`: mengecualikan localhost dan subnet `mailnet` (172.28.0.0/24) dari pemblokiran, agar kegagalan login webmail tidak memblokir kontainer Roundcube.
+- `scripts/setup.sh` tidak membuat alias postmaster. Buat akun `ADMIN_EMAIL` lewat CSV akun, atau alias dengan `docker exec mailserver setup alias add postmaster@DOMAIN tujuan@DOMAIN`.

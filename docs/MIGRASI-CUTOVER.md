@@ -31,7 +31,7 @@ nama@bengkayangkab.go.id,PASSWORD_LAMA,PASSWORD_BARU,1024
 ```
 
 - `old_password`: password akun di cPanel. Jika tidak diketahui, reset dari cPanel atau minta admin cPanel memakai fitur master/impersonasi.
-- `new_password`: password di server baru (boleh sama). Password tidak boleh mengandung koma.
+- `new_password`: password di server baru (boleh sama). Password tidak boleh mengandung koma (baris dengan kolom lebih dari empat ditolak). `add-accounts-from-csv.sh` meneruskan password sebagai argumen `docker exec`, sehingga terlihat singkat di `ps` host. Jalankan hanya di server tanpa pengguna lain.
 - `quota_mb`: kuota akun baru.
 - Ukuran tiap akun dapat dilihat di cPanel (Email Disk Usage). Akun yang tidak dipakai cukup tidak dimasukkan ke CSV.
 
@@ -94,12 +94,15 @@ DELTA_DAYS=7 scripts/migrate-imapsync.sh delta
    - `A mail.bengkayangkab.go.id` ke IP server baru.
    - `MX bengkayangkab.go.id` ke `mail.bengkayangkab.go.id` (prioritas 10).
    - Tambah/ubah TXT SPF, `mail._domainkey` (DKIM), `_dmarc` sesuai output `setup.sh`.
+   - SPF hanya mencantumkan server baru. Jika situs di cPanel mengirim surel atas nama domain ini, tambahkan `a`/`ip4:` server cPanel ke SPF.
    - Matikan layanan email lokal cPanel agar tidak menerima surel lagi untuk domain itu: ubah Email Routing menjadi "Remote Mail Exchanger".
 4. Setelah DNS menyebar, ganti `.env`: `CADDY_TLS=<email admin>` lalu `docker compose up -d caddy`. Caddy mengambil sertifikat Let's Encrypt. Lalu `scripts/sync-certs.sh`.
 5. `scripts/migrate-imapsync.sh final` untuk menarik surel yang sempat masuk ke cPanel.
 6. Verifikasi: terima surel dari luar, kirim keluar, `scripts/healthcheck.sh`, minta beberapa pengguna uji.
 7. Ubah SPF `~all` menjadi `-all` dan DMARC `p=quarantine` setelah stabil beberapa minggu.
 8. Beritahu pengguna: pengaturan klien (IMAP `mail.bengkayangkab.go.id:993`, SMTP `:587`/`:465`, username alamat email lengkap).
+
+Catatan: `delta` memakai `--maxage`, sehingga penghapusan dan perubahan flag pada surel lama tidak ikut tersinkron. Itu baru terjadi pada `initial` dan `final`.
 
 ## 8. Rollback
 

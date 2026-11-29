@@ -2,7 +2,10 @@
 # Membuat akun docker-mailserver dari CSV.
 # Format: email,old_password,new_password,quota_mb  (baris pertama header)
 # Pemakaian: scripts/add-accounts-from-csv.sh [--dry-run] [file.csv]
-# Catatan: password tidak boleh mengandung koma.
+# Catatan: password tidak boleh mengandung koma (baris dengan kolom berlebih ditolak).
+# Batasan: password baru diteruskan sebagai argumen "docker exec", sehingga
+# terlihat di daftar proses host (ps) selama sepersekian detik. Jalankan hanya
+# di server yang tidak dipakai pengguna lain.
 set -euo pipefail
 # shellcheck source=scripts/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -23,6 +26,10 @@ while IFS=, read -r email _old new quota _rest || [[ -n "${email:-}" ]]; do
   email=${email//$'\r'/}; quota=${quota//$'\r'/}; new=${new//$'\r'/}
   (( n == 1 )) && continue
   [[ -z "$email" || "$email" == \#* ]] && continue
+  if [[ -n "${_rest:-}" ]]; then
+    echo "Baris $n dilewati (kolom lebih dari empat, password mengandung koma?): $email" >&2
+    fail=$((fail+1)); continue
+  fi
   if [[ ! "$email" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$ ]] || [[ -z "$new" ]]; then
     echo "Baris $n dilewati (email atau password baru tidak valid): $email" >&2
     fail=$((fail+1)); continue
