@@ -2,6 +2,7 @@
 # Menyalin sertifikat hasil Caddy ke data/certs agar dipakai docker-mailserver.
 # Jalankan lewat cron mingguan (lihat docs/DNS-DAN-KEAMANAN.md).
 set -euo pipefail
+umask 077
 # shellcheck source=scripts/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 load_env

@@ -1,8 +1,11 @@
 <?php
-// Penyesuaian Roundcube untuk bengkayangkab.go.id
+// Penyesuaian dan penguatan keamanan Roundcube untuk bengkayangkab.go.id
+// Dimuat oleh entrypoint image setelah konfigurasi bawaan (nilai di sini yang berlaku).
 
-// Logo resmi: branding/Lambang_Kabupaten_Bengkayang.png (dipasang di /var/www/html/branding)
-define('ROUNDCUBE_LOGO', 'branding/Lambang_Kabupaten_Bengkayang.png');
+// ---------- Tampilan ----------
+// Lambang resmi: branding/Lambang_Kabupaten_Bengkayang.png.
+// Folder branding/ dipasang di plugins/branding_assets agar dapat dilayani Roundcube 1.6 dan 1.7.
+define('ROUNDCUBE_LOGO', 'plugins/branding_assets/Lambang_Kabupaten_Bengkayang.png');
 
 $config['product_name'] = 'Webmail Pemerintah Kabupaten Bengkayang';
 $config['skin'] = 'elastic';
@@ -14,28 +17,69 @@ $config['language'] = 'id_ID';
 $config['timezone'] = 'Asia/Pontianak';
 $config['date_format'] = 'd/m/Y';
 $config['time_format'] = 'H:i';
+$config['username_domain'] = getenv('ROUNDCUBE_DOMAIN');
+$config['display_product_info'] = 0;   // sembunyikan versi dan info produk
+$config['login_autocomplete'] = 0;
+
+// ---------- Rahasia ----------
+// Dibuat acak oleh scripts/setup.sh (24 karakter alfanumerik, sekitar 143 bit) dan disimpan di .env.
 $config['des_key'] = getenv('ROUNDCUBE_DES_KEY');
 
-// Sembunyikan versi, hanya domain instansi
-$config['username_domain'] = getenv('ROUNDCUBE_DOMAIN');
-$config['display_product_info'] = 0;
+// ---------- Instalasi dan debug ----------
+$config['enable_installer'] = false;
+$config['devel_mode'] = false;
+$config['debug_level'] = 0;
+$config['sql_debug'] = false;
+$config['imap_debug'] = false;
+$config['smtp_debug'] = false;
+$config['ldap_debug'] = false;
+$config['imap_log_session'] = false;   // sesi IMAP memuat kata sandi
+$config['smtp_log'] = false;
+$config['log_driver'] = 'stdout';      // ke docker logs (berotasi), bukan file di kontainer
+$config['log_logins'] = true;          // catat login (pengguna dan IP, tanpa kata sandi)
+$config['log_date_format'] = 'Y-m-d H:i:s O';
+$config['per_user_logging'] = false;
 
-// Koneksi ke mailserver lewat jaringan Docker internal.
-// Sertifikat tidak diverifikasi karena nama host internal ("mailserver").
-$ctx = ['ssl' => ['verify_peer' => false, 'verify_peer_name' => false, 'allow_self_signed' => true]];
+// ---------- HTTPS, proxy, dan sesi ----------
+// Caddy (172.28.0.0/24) menghentikan TLS. Header X-Forwarded-* hanya dipercaya dari jaringan ini.
+$config['proxy_whitelist'] = ['172.28.0.0/24'];
+$config['use_https'] = true;
+$config['force_https'] = true;
+$config['trusted_host_patterns'] = [preg_quote((string) getenv('MAIL_HOSTNAME'), '/')];
+$config['session_lifetime'] = 30;      // menit tanpa aktivitas
+$config['session_samesite'] = 'Lax';  // Strict memutus tautan dari surel lain ke webmail
+$config['session_name'] = 'bkyg_sess';
+$config['ip_check'] = true;            // aman karena IP klien nyata dibaca dari proxy_whitelist
+$config['login_rate_limit'] = 3;       // batas percobaan login gagal per menit (dicatat per IP klien nyata)
+$config['x_frame_options'] = 'sameorigin';
+
+// ---------- Privasi dan isi surel ----------
+$config['show_images'] = 0;            // gambar jarak jauh diblokir sampai pengguna mengizinkan
+$config['mdn_requests'] = 0;           // jangan kirim tanda baca otomatis
+$config['enable_spellcheck'] = false;  // pemeriksa ejaan eksternal/aspell dimatikan, pakai ejaan browser
+$config['identities_level'] = 1;
+$config['max_message_size'] = '25M';
+$config['message_show_email'] = true;  // tampilkan alamat asli pengirim, bukan hanya nama
+
+// ---------- Koneksi ke mailserver ----------
+// Alamat memakai nama publik (alias jaringan Docker), sehingga sertifikat dapat diverifikasi.
+// Mode uji (CADDY_TLS=internal) memakai sertifikat self-signed, jadi verifikasi dimatikan hanya pada mode itu.
+$verify = (getenv('CADDY_TLS') ?: 'internal') !== 'internal';
+$ctx = ['ssl' => [
+    'verify_peer'       => $verify,
+    'verify_peer_name'  => $verify,
+    'allow_self_signed' => !$verify,
+    'peer_name'         => getenv('MAIL_HOSTNAME'),
+]];
 $config['imap_conn_options'] = $ctx;
 $config['smtp_conn_options'] = $ctx;
+$config['managesieve_conn_options'] = $ctx;
 $config['smtp_user'] = '%u';
 $config['smtp_pass'] = '%p';
 
-// Lampiran dan sesi
-$config['max_message_size'] = '25M';
-$config['session_lifetime'] = 60;
-$config['ip_check'] = true;
-$config['login_autocomplete'] = 0;
-
-// Plugin
-$config['managesieve_host'] = 'tls://mailserver';
+// ---------- Plugin ----------
+// Hanya archive, zipdownload, managesieve, dan branding (diatur lewat ROUNDCUBEMAIL_PLUGINS).
+// Plugin password tidak dipakai. Penggantian kata sandi lewat administrator (lihat docs/KELAYAKAN-2GB.md).
+$config['managesieve_host'] = 'tls://' . getenv('MAIL_HOSTNAME');
 $config['managesieve_port'] = 4190;
-$config['managesieve_conn_options'] = $ctx;
 $config['archive_type'] = 'year';

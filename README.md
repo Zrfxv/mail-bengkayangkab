@@ -1,7 +1,7 @@
 # Server Email bengkayangkab.go.id
 
 Stack email siap deploy di Docker untuk domain `bengkayangkab.go.id` dengan host `mail.bengkayangkab.go.id`.
-Dirancang untuk Ubuntu, RAM 2 GB, disk 50 GB (container LXC privileged di Proxmox, lihat [catatan LXC](#proxmox-lxc-privileged-nesting-dan-keyctl)).
+Dirancang untuk Ubuntu, RAM 2 GB (disarankan 4 GB), disk 50 GB (container LXC privileged di Proxmox, lihat [catatan LXC](#proxmox-lxc-privileged-nesting-dan-keyctl)).
 
 ## Komponen
 
@@ -17,7 +17,7 @@ Internet --25/465/587/993-----------------------------------> [mailserver] <--+
                                    Caddy menyimpan sertifikat -> scripts/sync-certs.sh -> mailserver
 ```
 
-ClamAV dimatikan secara default untuk menghemat RAM. Alasan pemilihan stack ini ada di [docs/KELAYAKAN-2GB.md](docs/KELAYAKAN-2GB.md).
+ClamAV mati di host 2 GB dan otomatis hidup di host 4 GB atau lebih (`scripts/setup.sh`, atau `ENABLE_CLAMAV` di `.env`). Alasan pemilihan stack ini ada di [docs/KELAYAKAN-2GB.md](docs/KELAYAKAN-2GB.md).
 
 ## Mulai cepat
 
@@ -39,14 +39,15 @@ Server baru dapat disiapkan dan diuji lebih dulu sementara cPanel tetap melayani
 | `scripts/add-accounts-from-csv.sh` | Buat akun dari CSV (`--dry-run` tersedia) |
 | `scripts/migrate-imapsync.sh` | Migrasi dari cPanel: `initial`, `delta`, `final` |
 | `scripts/sync-certs.sh` | Salin sertifikat Caddy ke mailserver |
-| `scripts/backup.sh`, `scripts/restore.sh` | Backup dan pemulihan |
+| `scripts/backup.sh`, `scripts/restore.sh` | Backup terenkripsi (age atau gpg) dan pemulihan |
 | `scripts/healthcheck.sh` | Cek kesehatan stack |
 
 ## Dokumen
 
 - [Kelayakan 2 GB dan pemilihan stack](docs/KELAYAKAN-2GB.md)
 - [Migrasi dan cutover bertahap, rollback](docs/MIGRASI-CUTOVER.md)
-- [DNS, TLS, dan keamanan](docs/DNS-DAN-KEAMANAN.md)
+- [Audit keamanan, risiko sisa, dan verifikasi](docs/KEAMANAN.md)
+- [DNS, TLS, MTA-STS, dan keamanan jaringan](docs/DNS-DAN-KEAMANAN.md)
 - [Pindah server, backup terjadwal](docs/PINDAH-SERVER.md)
 - [Logo, tema, dan pratinjau](branding/README.md)
 
@@ -63,4 +64,4 @@ Container privileged berarti root di dalam container sama dengan root di host, s
 
 ## Keamanan
 
-Semua rahasia hanya ada di `.env` (diabaikan git). Jangan commit `.env`, `migration/accounts.csv`, atau folder `data/` dan `backups/`.
+Semua rahasia hanya ada di `.env` (diabaikan git, izin 600). Jangan commit `.env`, `migration/accounts.csv`, atau folder `data/` dan `backups/`. Backup selalu terenkripsi dengan kunci publik, kunci privatnya disimpan offline. Versi image dipatok ke tag persis (Roundcube 1.7.7, docker-mailserver 17.0.0, Caddy 2.11.9) dan perlu diperbarui rutin. Audit lengkap: [docs/KEAMANAN.md](docs/KEAMANAN.md).

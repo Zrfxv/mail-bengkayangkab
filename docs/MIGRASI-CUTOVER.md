@@ -31,7 +31,7 @@ nama@bengkayangkab.go.id,PASSWORD_LAMA,PASSWORD_BARU,1024
 ```
 
 - `old_password`: password akun di cPanel. Jika tidak diketahui, reset dari cPanel atau minta admin cPanel memakai fitur master/impersonasi.
-- `new_password`: password di server baru (boleh sama). Password tidak boleh mengandung koma (baris dengan kolom lebih dari empat ditolak). `add-accounts-from-csv.sh` meneruskan password sebagai argumen `docker exec`, sehingga terlihat singkat di `ps` host. Jalankan hanya di server tanpa pengguna lain.
+- `new_password`: password di server baru (boleh sama). Password tidak boleh mengandung koma (baris dengan kolom lebih dari empat ditolak) dan minimal 10 karakter. `add-accounts-from-csv.sh` membuat hash di host lewat stdin (`openssl passwd -6 -stdin`) lalu menulisnya ke `config/dms/postfix-accounts.cf`, sehingga password tidak muncul di daftar proses. Pastikan paket `openssl` terpasang.
 - `quota_mb`: kuota akun baru.
 - Ukuran tiap akun dapat dilihat di cPanel (Email Disk Usage). Akun yang tidak dipakai cukup tidak dimasukkan ke CSV.
 

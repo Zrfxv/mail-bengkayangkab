@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Setup awal stack email. Aman dijalankan ulang.
 set -euo pipefail
+umask 077   # file baru (.env, kunci) hanya dapat dibaca pemilik
 # shellcheck source=scripts/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 cd "$ROOT_DIR"
@@ -31,18 +32,38 @@ if (( swap_mb < 1024 )); then
 fi
 
 # Buat .env dengan rahasia acak jika belum ada
+set_env() { # set_env KEY VALUE (nilai hanya berisi karakter aman, tanpa karakter khusus sed)
+  sed -i "s|^$1=.*|$1=$2|" .env
+}
 if [[ ! -f .env ]]; then
   cp .env.example .env
-  key=$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24 || true)
-  sed -i "s|^ROUNDCUBE_DES_KEY=.*|ROUNDCUBE_DES_KEY=${key}|" .env
-  chmod 600 .env
   log ".env dibuat. Periksa dan sesuaikan OLD_IMAP_HOST dan ADMIN_EMAIL."
+  fresh_env=1
+else
+  fresh_env=0
+fi
+chmod 600 .env
+# Kunci enkripsi sesi Roundcube: 24 karakter alfanumerik acak dari /dev/urandom (sekitar 143 bit)
+if grep -q '^ROUNDCUBE_DES_KEY=\(CHANGE_ME\)\?$' .env; then
+  key=$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24 || true)
+  [[ ${#key} -eq 24 ]] || die "Gagal membuat ROUNDCUBE_DES_KEY."
+  set_env ROUNDCUBE_DES_KEY "$key"
+  log "ROUNDCUBE_DES_KEY dibuat."
+fi
+# Sesuaikan ClamAV dan batas memori dengan RAM host, hanya saat .env baru dibuat
+if (( fresh_env )) && (( mem_mb >= 3500 )); then
+  set_env ENABLE_CLAMAV 1
+  set_env MEM_MAILSERVER 2048m
+  set_env MEM_ROUNDCUBE 384m
+  set_env MEM_CADDY 128m
+  log "RAM >= 3,5 GB: ClamAV dihidupkan (ENABLE_CLAMAV=1) dan batas memori dinaikkan."
 fi
 load_env
 
 mkdir -p data/{mail-data,mail-state,mail-logs,certs,caddy,roundcube/db} backups migration/logs
-# Roundcube berjalan sebagai www-data (uid 33)
-chown -R 33:33 data/roundcube/db 2>/dev/null || chmod 777 data/roundcube/db
+chmod 700 data/certs backups migration/logs
+# Roundcube berjalan sebagai www-data (uid 33). Jangan pernah membuka izin ke semua pengguna.
+chown -R 33:33 data/roundcube/db || die "Gagal chown data/roundcube/db ke 33:33 (jalankan dengan sudo)."
 
 docker compose --env-file .env config -q
 log "Menjalankan Caddy dan Roundcube dahulu untuk menghasilkan sertifikat..."
@@ -71,7 +92,7 @@ if [[ -z "$(find config/dms/rspamd/dkim config/dms/opendkim/keys -type f 2>/dev/
 fi
 
 # Alias postmaster ke admin (hanya jika akun admin ada)
-if docker exec mailserver setup email list 2>/dev/null | grep -q "${ADMIN_EMAIL}"; then
+if docker exec mailserver setup email list 2>/dev/null | grep -qF -- "${ADMIN_EMAIL}"; then
   :
 else
   echo "Catatan: akun ${ADMIN_EMAIL} belum ada. Buat lewat scripts/add-accounts-from-csv.sh."
@@ -80,7 +101,7 @@ fi
 IP=$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null || echo "IP_PUBLIK_SERVER")
 dkim_file=$(find config/dms/rspamd/dkim config/dms/opendkim/keys -type f \( -name "*public.dns.txt" -o -name mail.txt \) 2>/dev/null | head -1 || true)
 
-cat <<TXT
+cat <<EOF_DNS
 
 === Rekaman DNS yang perlu ditambahkan (cPanel Zone Editor) ===
 JANGAN ubah rekaman yang ada sebelum hari pengalihan (lihat docs/MIGRASI-CUTOVER.md).
@@ -89,8 +110,12 @@ A      ${MAIL_HOSTNAME}.                 ${IP}
 MX     ${DOMAIN}.   10  ${MAIL_HOSTNAME}.
 TXT    ${DOMAIN}.   "v=spf1 mx a:${MAIL_HOSTNAME} ~all"
 TXT    _dmarc.${DOMAIN}.  "v=DMARC1; p=none; rua=mailto:${ADMIN_EMAIL}"
+A      mta-sts.${DOMAIN}.                ${IP}
+TXT    _mta-sts.${DOMAIN}.  "v=STSv1; id=$(date +%Y%m%d%H%M%S)"
+TXT    _smtp._tls.${DOMAIN}.  "v=TLSRPTv1; rua=mailto:${ADMIN_EMAIL}"
+CAA    ${DOMAIN}.   0 issue "letsencrypt.org"
 TXT    mail._domainkey.${DOMAIN}.  (isi dari: ${dkim_file:-config/dms, lihat docs/DNS-DAN-KEAMANAN.md})
 PTR    ${IP} -> ${MAIL_HOSTNAME}  (minta ke penyedia IP/ISP)
 
 Tes webmail: https://${MAIL_HOSTNAME} (gunakan file hosts sebelum DNS dialihkan)
-TXT
+EOF_DNS

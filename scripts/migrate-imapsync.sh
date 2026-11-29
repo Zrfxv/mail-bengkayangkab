@@ -7,6 +7,7 @@
 # Variabel opsional: EXCLUDE_JUNK=1 (lewati Junk/Spam/Trash), DELTA_DAYS=7
 # CSV: email,old_password,new_password,quota_mb (hanya akun di CSV yang dimigrasi)
 set -euo pipefail
+umask 077   # log dan file sementara hanya untuk pemilik
 # shellcheck source=scripts/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -48,6 +49,7 @@ fi
 
 if (( ! dry )); then
   mkdir -p "$logdir"
+  chmod 700 "$logdir"
   tmp=$(mktemp -d)
   chmod 700 "$tmp"  # kontainer dijalankan dengan uid pengguna ini (--user) agar bisa membaca file 600
 fi

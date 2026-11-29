@@ -1,6 +1,6 @@
 # Branding dan tema Roundcube
 
-Folder ini dipasang ke Roundcube (hanya baca) di `/var/www/html/branding`. Tema adalah penyesuaian skin Elastic lewat CSS (`custom.css`), tanpa mengubah inti Roundcube dan tanpa memuat sumber daya dari internet.
+Folder ini dipasang ke Roundcube (hanya baca) di `/var/www/html/plugins/branding_assets`. Tema adalah penyesuaian skin Elastic lewat CSS (`custom.css`), tanpa mengubah inti Roundcube dan tanpa memuat sumber daya dari internet.
 
 ## File yang dipakai
 
@@ -10,7 +10,7 @@ Folder ini dipasang ke Roundcube (hanya baca) di `/var/www/html/branding`. Tema 
 | `favicon.ico` | Ikon tab browser. Dipasang menimpa favicon Elastic lewat `docker-compose.yml`. | Dibuat dari lambang, berisi 16, 32, dan 48 px. |
 | `custom.css` | Palet warna, tipografi, halaman login, daftar pesan, mode gelap. | - |
 
-Folder ini dipasang hanya-baca ke `/var/www/html/branding` pada kontainer Roundcube. Setelah mengubah file, cukup `docker compose restart roundcube` lalu Ctrl+F5 di browser. Perubahan `favicon.ico` memerlukan `docker compose up -d roundcube`.
+Folder ini dipasang hanya-baca ke `/var/www/html/plugins/branding_assets` pada kontainer Roundcube (di bawah `plugins/` agar dapat dilayani Roundcube 1.6 maupun 1.7). Setelah mengubah file, cukup `docker compose restart roundcube` lalu Ctrl+F5 di browser. Perubahan `favicon.ico` memerlukan `docker compose up -d roundcube`.
 
 ## Membuat ulang favicon
 

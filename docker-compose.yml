@@ -1,21 +1,32 @@
 # Stack email bengkayangkab.go.id: docker-mailserver + Roundcube + Caddy
-# Dioptimalkan untuk RAM 2 GB (ClamAV mati, Rspamd aktif).
+# Versi image dipatok ke tag persis. Alasan pemilihan ada di docs/KEAMANAN.md.
+# Batas memori diatur lewat .env (scripts/setup.sh menyesuaikan dengan RAM host:
+# 2 GB tanpa ClamAV, 4 GB atau lebih dengan ClamAV).
 name: mail-bengkayangkab
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
 
 services:
   mailserver:
-    image: ghcr.io/docker-mailserver/docker-mailserver:14
+    image: ghcr.io/docker-mailserver/docker-mailserver:17.0.0
     container_name: mailserver
     hostname: ${MAIL_HOSTNAME:?isi MAIL_HOSTNAME di .env}
     domainname: ${DOMAIN:?isi DOMAIN di .env}
     restart: unless-stopped
     stop_grace_period: 1m
     mem_limit: ${MEM_MAILSERVER:-1024m}
+    pids_limit: 1024
+    logging: *default-logging
     ports:
-      - "25:25"     # SMTP antar server
-      - "465:465"   # SMTPS
-      - "587:587"   # Submission
-      - "993:993"   # IMAPS
+      - "25:25"     # SMTP antar server (oportunistik TLS)
+      - "465:465"   # SMTPS, TLS implisit (RFC 8314)
+      - "587:587"   # Submission, STARTTLS wajib sebelum AUTH
+      - "993:993"   # IMAPS, TLS implisit (RFC 8314)
+      # 143 (IMAP), 110/995 (POP3), dan 4190 (ManageSieve) sengaja tidak dipublikasikan.
     volumes:
       - ./data/mail-data:/var/mail
       - ./data/mail-state:/var/mail-state
@@ -31,11 +42,13 @@ services:
       SSL_TYPE: manual
       SSL_CERT_PATH: /certs/fullchain.pem
       SSL_KEY_PATH: /certs/privkey.pem
-      # Hemat RAM
-      ENABLE_CLAMAV: 0
+      # TLS 1.2 minimum dengan cipher kuat saja (RFC 8314, RFC 9325)
+      TLS_LEVEL: modern
+      # Antivirus: dihidupkan otomatis oleh scripts/setup.sh bila RAM host >= 3,5 GB
+      ENABLE_CLAMAV: ${ENABLE_CLAMAV:-0}
       ENABLE_SPAMASSASSIN: 0
+      # Rspamd menangani DKIM, DMARC, SPF, dan rate limit. Valkey ikut aktif otomatis.
       ENABLE_RSPAMD: 1
-      ENABLE_RSPAMD_REDIS: 1
       RSPAMD_LEARN: 1
       MOVE_SPAM_TO_JUNK: 1
       ENABLE_OPENDKIM: 0
@@ -48,6 +61,10 @@ services:
       ENABLE_QUOTAS: 1
       ENABLE_POP3: 0
       ENABLE_IMAP: 1
+      # Terapkan kebijakan MTA-STS (RFC 8461) pada surel keluar
+      ENABLE_MTA_STS: 1
+      POSTFIX_INET_PROTOCOLS: ipv4
+      DOVECOT_INET_PROTOCOLS: ipv4
       POSTFIX_MESSAGE_SIZE_LIMIT: ${MESSAGE_SIZE_LIMIT:-26214400}
       POSTMASTER_ADDRESS: ${ADMIN_EMAIL}
       ONE_DIR: 1
@@ -55,47 +72,91 @@ services:
       SPOOF_PROTECTION: 1
     cap_add:
       - NET_ADMIN   # diperlukan fail2ban
-    healthcheck:
-      test: ["CMD-SHELL", "ss --listening --tcp | grep -P 'LISTEN.+:smtp' || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 60s
-    networks: [mailnet]
+    # no-new-privileges dan cap_drop sengaja tidak dipasang: Postfix memakai binary setgid
+    # (postdrop) dan layanan berjalan di bawah supervisord sebagai root lalu menurunkan hak.
+    # Healthcheck bawaan image (dms-healthcheck) dipakai.
+    networks:
+      mailnet:
+        # Roundcube terhubung lewat nama publik agar sertifikat dapat diverifikasi
+        aliases:
+          - ${MAIL_HOSTNAME}
 
   roundcube:
-    image: roundcube/roundcubemail:1.6.9-apache
+    # Seri 1.6 berakhir di 1.6.22 (rilis 1.6 terakhir). Hanya seri 1.7 yang mendapat perbaikan keamanan.
+    image: roundcube/roundcubemail:1.7.7-apache
     container_name: roundcube
     restart: unless-stopped
     mem_limit: ${MEM_ROUNDCUBE:-256m}
+    pids_limit: 128
+    logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
+    # Apache dimulai sebagai root (port 80, entrypoint menulis konfigurasi), lalu menurunkan hak ke www-data.
+    # Jika kontainer gagal start karena kapabilitas, hapus cap_drop dan laporkan di docs/KEAMANAN.md.
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETUID
+      - SETGID
+      - KILL
+      - NET_BIND_SERVICE
     depends_on:
       - mailserver
     volumes:
       - ./data/roundcube/db:/var/roundcube/db
       - ./config/roundcube/custom.inc.php:/var/roundcube/config/custom.inc.php:ro
+      - ./config/roundcube/php-hardening.ini:/usr/local/etc/php/conf.d/zzz-hardening.ini:ro
+      - ./config/roundcube/apache-hardening.conf:/etc/apache2/conf-enabled/zzz-hardening.conf:ro
       - ./config/roundcube/plugins/branding:/var/www/html/plugins/branding:ro
-      - ./branding:/var/www/html/branding:ro
+      # CSS dan lambang. Berada di bawah plugins/ agar dapat dilayani Roundcube 1.6 maupun 1.7 (static.php).
+      - ./branding:/var/www/html/plugins/branding_assets:ro
       - ./branding/favicon.ico:/var/www/html/skins/elastic/images/favicon.ico:ro
     environment:
       TZ: ${TZ:-Asia/Pontianak}
       ROUNDCUBEMAIL_DB_TYPE: sqlite
-      ROUNDCUBEMAIL_DEFAULT_HOST: tls://mailserver
-      ROUNDCUBEMAIL_DEFAULT_PORT: 143
-      ROUNDCUBEMAIL_SMTP_SERVER: tls://mailserver
-      ROUNDCUBEMAIL_SMTP_PORT: 587
+      # TLS implisit ke mailserver (alias jaringan = MAIL_HOSTNAME)
+      ROUNDCUBEMAIL_DEFAULT_HOST: ssl://${MAIL_HOSTNAME}
+      ROUNDCUBEMAIL_DEFAULT_PORT: 993
+      ROUNDCUBEMAIL_SMTP_SERVER: ssl://${MAIL_HOSTNAME}
+      ROUNDCUBEMAIL_SMTP_PORT: 465
       ROUNDCUBEMAIL_USERNAME_DOMAIN: ${DOMAIN}
       ROUNDCUBEMAIL_SKIN: elastic
       ROUNDCUBEMAIL_PLUGINS: archive,zipdownload,managesieve,branding
       ROUNDCUBEMAIL_UPLOAD_MAX_FILESIZE: ${ROUNDCUBE_UPLOAD_MAX:-25M}
       ROUNDCUBE_DES_KEY: ${ROUNDCUBE_DES_KEY:?isi ROUNDCUBE_DES_KEY di .env}
       ROUNDCUBE_DOMAIN: ${DOMAIN}
+      MAIL_HOSTNAME: ${MAIL_HOSTNAME}
+      CADDY_TLS: ${CADDY_TLS:-internal}
+    healthcheck:
+      # Pengalihan 301 ke HTTPS dianggap sehat (curl -f hanya gagal pada kode >= 400)
+      # Header Host harus cocok dengan trusted_host_patterns Roundcube
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null -H \"Host: $${MAIL_HOSTNAME}\" http://127.0.0.1/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
     networks: [mailnet]
 
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2.11.9-alpine
     container_name: caddy
     restart: unless-stopped
     mem_limit: ${MEM_CADDY:-96m}
+    pids_limit: 100
+    logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /config
     depends_on:
       - roundcube
     ports:
@@ -103,10 +164,20 @@ services:
       - "443:443"
     environment:
       MAIL_HOSTNAME: ${MAIL_HOSTNAME}
+      DOMAIN: ${DOMAIN}
       CADDY_TLS: ${CADDY_TLS:-internal}
+      HSTS_MAX_AGE: ${HSTS_MAX_AGE:-31536000}
     volumes:
       - ./config/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./config/caddy/mta-sts.txt:/srv/mta-sts/mta-sts.txt:ro
       - ./data/caddy:/data
+    healthcheck:
+      # API admin Caddy hanya mendengarkan di localhost kontainer
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:2019/config/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     networks: [mailnet]
 
 networks:
@@ -115,4 +186,5 @@ networks:
     ipam:
       config:
         # Subnet dipatok agar bisa masuk ignoreip fail2ban (config/dms/fail2ban-jail.cf)
+        # dan proxy_whitelist Roundcube (config/roundcube/custom.inc.php)
         - subnet: 172.28.0.0/24

@@ -9,6 +9,13 @@ migration/*.csv
 !migration/*.csv.example
 migration/logs/
 
+# Kunci dan backup terenkripsi (kunci privat tidak boleh ada di repositori)
+*.age
+*.gpg
+*.pem
+*.key
+kunci-backup*
+
 # File sensitif DMS
 config/dms/postfix-accounts.cf
 config/dms/postfix-virtual.cf

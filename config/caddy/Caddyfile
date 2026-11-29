@@ -1,15 +1,100 @@
+{
+	servers {
+		# HTTP/3 (UDP 443) tidak dipublikasikan, jadi hanya HTTP/1.1 dan HTTP/2
+		protocols h1 h2
+		timeouts {
+			read_header 10s
+			read_body 5m
+			write 5m
+			idle 2m
+		}
+	}
+}
+
+# Header keamanan bersama untuk semua situs
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age={$HSTS_MAX_AGE:31536000}; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Resource-Policy "same-origin"
+		-Server
+		-X-Powered-By
+	}
+}
+
 {$MAIL_HOSTNAME} {
 	# CADDY_TLS=internal untuk uji, atau alamat email untuk Let's Encrypt
-	tls {$CADDY_TLS}
-	encode gzip
-	header {
-		Strict-Transport-Security "max-age=31536000"
-		X-Content-Type-Options "nosniff"
-		X-Frame-Options "SAMEORIGIN"
-		Referrer-Policy "same-origin"
+	tls {$CADDY_TLS} {
+		protocols tls1.2 tls1.3
 	}
+	encode zstd gzip
+	import security_headers
+
+	# CSP untuk Roundcube Elastic: skrip inline dan eval dipakai Roundcube sendiri
+	# (program/js/app.js memanggil eval pada respons AJAX), tanpa sumber luar.
+	# Gambar jarak jauh dalam surel tidak dimuat (sejalan dengan show_images=0).
+	# Bila UI rusak, ganti nama header menjadi Content-Security-Policy-Report-Only
+	# lalu baca konsol browser (lihat docs/KEAMANAN.md).
+	header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob: data:; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+	header X-Frame-Options "SAMEORIGIN"
+
 	request_body {
 		max_size 30MB
 	}
-	reverse_proxy roundcube:80
+
+	# Jangan catat cookie sesi dan header otorisasi
+	log {
+		output stderr
+		format filter {
+			request>headers>Cookie delete
+			request>headers>Authorization delete
+			wrap json
+		}
+	}
+
+	# Berkas internal, instalasi, dan dokumentasi tidak boleh dapat diakses dari luar
+	@blocked {
+		path_regexp blocked (?i)^/(installer(\.php)?|config|logs|temp|SQL|bin|vendor|tests|docs)(/|$)
+	}
+	@dotfiles {
+		path_regexp dotfiles (?i)(^|/)\.(ht|git|svn|env|DS_Store|idea)
+	}
+	@docfiles {
+		path_regexp docfiles (?i)(^|/)(README|CHANGELOG|LICENSE|INSTALL|UPGRADING|SECURITY|composer)[^/]*$
+	}
+	@sourcefiles {
+		path_regexp sourcefiles (?i)^/(plugins|skins|program)/.+\.(inc|inc\.php|php|sh|dist|sample|lock|md|json|yml|yaml|sql)$
+	}
+	respond @blocked 404
+	respond @dotfiles 404
+	respond @docfiles 404
+	respond @sourcefiles 404
+
+	reverse_proxy roundcube:80 {
+		# Caddy adalah proxy terluar: X-Forwarded-For dari klien dibuang dan diisi IP asli secara bawaan
+		header_up X-Real-IP {remote_host}
+		header_down -Server
+		header_down -X-Powered-By
+	}
+}
+
+# Kebijakan MTA-STS (RFC 8461). Perlu rekaman DNS A untuk mta-sts.<domain> dan TXT _mta-sts.
+# Lihat docs/DNS-DAN-KEAMANAN.md.
+mta-sts.{$DOMAIN} {
+	tls {$CADDY_TLS} {
+		protocols tls1.2 tls1.3
+	}
+	import security_headers
+	handle /.well-known/mta-sts.txt {
+		root * /srv/mta-sts
+		rewrite * /mta-sts.txt
+		header Content-Type "text/plain; charset=utf-8"
+		file_server
+	}
+	handle {
+		respond 404
+	}
 }

@@ -1,0 +1,23 @@
+# Penguatan Postfix (diterapkan docker-mailserver lewat postconf saat start).
+# TLS minimum dan cipher diatur oleh TLS_LEVEL=modern di docker-compose.yml.
+
+# Jangan bocorkan nama atau versi perangkat lunak, matikan VRFY (enumerasi akun)
+smtpd_banner = $myhostname ESMTP
+disable_vrfy_command = yes
+smtpd_helo_required = yes
+
+# AUTH hanya setelah TLS (port 587/465). Port 25 tidak menawarkan AUTH.
+smtpd_tls_auth_only = yes
+
+# Catat ringkasan TLS tiap koneksi untuk audit
+smtpd_tls_loglevel = 1
+smtp_tls_loglevel = 1
+
+# Batasi tebak password dan banjir kesalahan per klien (jendela 60 detik).
+# Kontainer Roundcube (172.28.0.0/24) dikecualikan karena semua pengguna webmail tampil dari IP yang sama.
+anvil_rate_time_unit = 60s
+smtpd_client_auth_rate_limit = 15
+smtpd_client_event_limit_exceptions = 127.0.0.0/8, 172.28.0.0/24
+smtpd_hard_error_limit = 5
+smtpd_soft_error_limit = 3
+smtpd_error_sleep_time = 2s
