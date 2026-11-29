@@ -1,7 +1,7 @@
 # Server Email bengkayangkab.go.id
 
 Stack email siap deploy di Docker untuk domain `bengkayangkab.go.id` dengan host `mail.bengkayangkab.go.id`.
-Dirancang untuk Ubuntu, RAM 2 GB (disarankan 4 GB), disk 50 GB (container LXC privileged di Proxmox, lihat [catatan LXC](#proxmox-lxc-privileged-nesting-dan-keyctl)).
+Dirancang untuk Ubuntu, RAM 2 GB (disarankan 4 GB), disk 50 GB (container LXC di Proxmox, unprivileged atau privileged, lihat [catatan LXC](#proxmox-lxc-privileged-nesting-dan-keyctl)).
 
 ## Komponen
 
@@ -20,6 +20,8 @@ Internet --25/465/587/993-----------------------------------> [mailserver] <--+
 ClamAV mati di host 2 GB dan otomatis hidup di host 4 GB atau lebih (`scripts/setup.sh`, atau `ENABLE_CLAMAV` di `.env`). Alasan pemilihan stack ini ada di [docs/KELAYAKAN-2GB.md](docs/KELAYAKAN-2GB.md).
 
 ## Mulai cepat
+
+Panduan lengkap dari container Proxmox, Docker, sampai deploy: [docs/PANDUAN-DEPLOY.md](docs/PANDUAN-DEPLOY.md). Ringkasannya:
 
 ```bash
 git clone <url-repo> mail && cd mail
@@ -44,6 +46,7 @@ Server baru dapat disiapkan dan diuji lebih dulu sementara cPanel tetap melayani
 
 ## Dokumen
 
+- [Panduan deploy lengkap (Proxmox LXC, Docker, deploy, DNS, backup)](docs/PANDUAN-DEPLOY.md)
 - [Kelayakan 2 GB dan pemilihan stack](docs/KELAYAKAN-2GB.md)
 - [Migrasi dan cutover bertahap, rollback](docs/MIGRASI-CUTOVER.md)
 - [Audit keamanan, risiko sisa, dan verifikasi](docs/KEAMANAN.md)
@@ -53,7 +56,7 @@ Server baru dapat disiapkan dan diuji lebih dulu sementara cPanel tetap melayani
 
 ## Proxmox LXC: privileged, nesting, dan keyctl
 
-Container dibuat privileged (kotak Unprivileged tidak dicentang). Pada wizard pembuatan, kotak Nesting menjadi abu-abu dan mati bila Unprivileged tidak dicentang, sehingga fitur ini harus diaktifkan setelah container dibuat. Docker memerlukan `nesting` dan `keyctl`:
+Container dapat dibuat unprivileged (dipakai CT 104, lihat [panduan deploy](docs/PANDUAN-DEPLOY.md#1-persiapan-di-proxmox)) atau privileged. Pada container privileged, di wizard pembuatan, kotak Nesting menjadi abu-abu dan mati bila Unprivileged tidak dicentang, sehingga fitur ini harus diaktifkan setelah container dibuat. Docker memerlukan `nesting` dan `keyctl`:
 
 1. Lewat web Proxmox: pilih container, Options > Features > Edit, centang Nesting dan keyctl, OK.
 2. Atau di shell host Proxmox: `pct set <CTID> --features nesting=1,keyctl=1`.
