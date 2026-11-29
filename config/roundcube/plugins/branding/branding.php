@@ -15,6 +15,8 @@ class branding extends rcube_plugin
     {
         $rcmail = rcmail::get_instance();
         $rcmail->output->include_css('branding/custom.css');
+        // Warna bilah alamat di browser ponsel
+        $rcmail->output->add_header('<meta name="theme-color" content="#0f5132" />');
         return $args;
     }
 }

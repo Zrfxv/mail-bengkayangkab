@@ -1,8 +1,9 @@
 <?php
 // Penyesuaian Roundcube untuk bengkayangkab.go.id
 
-// Logo: ganti nilai ini jika memakai file lain di folder branding/
-define('ROUNDCUBE_LOGO', 'branding/logo.svg');
+// Logo: pakai branding/logo.png jika ada, jika tidak branding/logo.svg (placeholder).
+// Cukup menaruh file di folder branding/, tanpa mengubah konfigurasi.
+define('ROUNDCUBE_LOGO', file_exists('/var/www/html/branding/logo.png') ? 'branding/logo.png' : 'branding/logo.svg');
 
 $config['product_name'] = 'Webmail Pemerintah Kabupaten Bengkayang';
 $config['skin'] = 'elastic';
@@ -11,6 +12,9 @@ $config['skin_logo'] = [
     'elastic:login' => ROUNDCUBE_LOGO,
 ];
 $config['language'] = 'id_ID';
+$config['timezone'] = 'Asia/Pontianak';
+$config['date_format'] = 'd/m/Y';
+$config['time_format'] = 'H:i';
 $config['des_key'] = getenv('ROUNDCUBE_DES_KEY');
 
 // Sembunyikan versi, hanya domain instansi

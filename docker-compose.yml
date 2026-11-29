@@ -75,6 +75,7 @@ services:
       - ./config/roundcube/custom.inc.php:/var/roundcube/config/custom.inc.php:ro
       - ./config/roundcube/plugins/branding:/var/www/html/plugins/branding:ro
       - ./branding:/var/www/html/branding:ro
+      - ./branding/favicon.ico:/var/www/html/skins/elastic/images/favicon.ico:ro
     environment:
       TZ: ${TZ:-Asia/Pontianak}
       ROUNDCUBEMAIL_DB_TYPE: sqlite

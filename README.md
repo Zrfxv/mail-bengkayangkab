@@ -48,7 +48,7 @@ Server baru dapat disiapkan dan diuji lebih dulu sementara cPanel tetap melayani
 - [Migrasi dan cutover bertahap, rollback](docs/MIGRASI-CUTOVER.md)
 - [DNS, TLS, dan keamanan](docs/DNS-DAN-KEAMANAN.md)
 - [Pindah server, backup terjadwal](docs/PINDAH-SERVER.md)
-- [Logo dan branding](branding/README.md)
+- [Logo, tema, dan pratinjau](branding/README.md)
 
 ## Keamanan
 
