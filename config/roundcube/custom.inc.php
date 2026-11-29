@@ -5,7 +5,8 @@
 // ---------- Tampilan ----------
 // Lambang resmi: branding/Lambang_Kabupaten_Bengkayang.png.
 // Folder branding/ dipasang di plugins/branding_assets agar dapat dilayani Roundcube 1.6 dan 1.7.
-define('ROUNDCUBE_LOGO', 'plugins/branding_assets/Lambang_Kabupaten_Bengkayang.png');
+// Salinan web 200 px (sekitar 14 KB) dibuat dari berkas asli Lambang_Kabupaten_Bengkayang.png, yang tetap disimpan utuh.
+define('ROUNDCUBE_LOGO', 'plugins/branding_assets/Lambang_Kabupaten_Bengkayang_200.png');
 
 $config['product_name'] = 'Webmail Pemerintah Kabupaten Bengkayang';
 $config['skin'] = 'elastic';
@@ -44,7 +45,7 @@ $config['per_user_logging'] = false;
 // Caddy (172.28.0.0/24) menghentikan TLS. Header X-Forwarded-* hanya dipercaya dari jaringan ini.
 $config['proxy_whitelist'] = ['172.28.0.0/24'];
 $config['use_https'] = true;
-$config['force_https'] = true;
+// force_https sengaja tidak diaktifkan: saling eksklusif dengan use_https. Caddy yang mengalihkan HTTP ke HTTPS.
 $config['trusted_host_patterns'] = [preg_quote((string) getenv('MAIL_HOSTNAME'), '/')];
 $config['session_lifetime'] = 30;      // menit tanpa aktivitas
 $config['session_samesite'] = 'Lax';  // Strict memutus tautan dari surel lain ke webmail

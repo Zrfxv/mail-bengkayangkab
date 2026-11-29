@@ -131,7 +131,7 @@ services:
       MAIL_HOSTNAME: ${MAIL_HOSTNAME}
       CADDY_TLS: ${CADDY_TLS:-internal}
     healthcheck:
-      # Pengalihan 301 ke HTTPS dianggap sehat (curl -f hanya gagal pada kode >= 400)
+      # HTTP biasa dari dalam jaringan dilayani langsung (use_https aktif, tanpa pengalihan); curl -f gagal pada kode >= 400
       # Header Host harus cocok dengan trusted_host_patterns Roundcube
       test: ["CMD-SHELL", "curl -fsS -o /dev/null -H \"Host: $${MAIL_HOSTNAME}\" http://127.0.0.1/ || exit 1"]
       interval: 30s

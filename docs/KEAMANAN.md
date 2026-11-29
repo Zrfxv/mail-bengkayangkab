@@ -59,7 +59,7 @@ Status: `Selesai` berarti perubahan ada di repositori. `Sebagian` berarti ada ke
 | 19 | Cookie sesi: Secure, HttpOnly, SameSite=Lax, strict mode, sesi 30 menit | Selesai | `custom.inc.php`, `php-hardening.ini` |
 | 20 | Gambar jarak jauh diblokir (`show_images=0`), tanda baca MDN tidak otomatis | Selesai | `custom.inc.php` |
 | 21 | IP klien nyata ke Roundcube (`proxy_whitelist`, XFF dari Caddy, XFF palsu dibuang) | Selesai (diuji di Caddy) | `Caddyfile`, `custom.inc.php` |
-| 22 | Pembatasan percobaan login webmail (`login_rate_limit`) | Sebagian | `custom.inc.php` |
+| 22 | Pembatasan percobaan login webmail (`login_rate_limit` 3 per menit per IP klien). Tidak terlihat oleh fail2ban DMS, lihat risiko sisa | Sebagian | `custom.inc.php` |
 | 23 | `disable_functions` untuk Apache (exec, system, proc_open, dan sejenisnya), tanpa memengaruhi composer CLI | Selesai, belum teruji runtime | `apache-hardening.conf` |
 | 24 | Plugin dibatasi: archive, zipdownload, managesieve, branding. Plugin `password` tidak dipakai | Selesai | `docker-compose.yml`, `custom.inc.php` |
 | 25 | Pemeriksa ejaan eksternal dimatikan (`enable_spellcheck=false`) | Selesai | `custom.inc.php` |
@@ -98,7 +98,7 @@ Status: `Selesai` berarti perubahan ada di repositori. `Sebagian` berarti ada ke
 **Roundcube** (`config/roundcube/`)
 - `custom.inc.php`: lihat daftar periksa 14 sampai 25. Verifikasi sertifikat otomatis aktif bila `CADDY_TLS` bukan `internal`. `trusted_host_patterns` hanya menerima `MAIL_HOSTNAME`.
 - `php-hardening.ini`: `expose_php`, `display_errors`, `allow_url_include`, `register_argc_argv`, `session.*`, `memory_limit=128M`, `max_execution_time=60`. `disable_functions` sengaja tidak di sini karena PHP CLI (entrypoint, composer) membaca berkas yang sama dan composer memerlukan `proc_open`.
-- `apache-hardening.conf`: `ServerTokens Prod`, `TraceEnable Off`, batas body 30 MB, batas proses (`MaxRequestWorkers 20`) agar sesuai batas memori, `disable_functions` hanya untuk PHP di dalam Apache, serta tolak berkas internal.
+- `apache-hardening.conf`: `ServerTokens Prod`, `TraceEnable Off`, batas body 30 MB, batas proses (`MaxRequestWorkers 8`, sekitar 8 x 30 MB di bawah batas 256 MB; uji dengan `docker stats` di bawah beban) agar sesuai batas memori, `disable_functions` hanya untuk PHP di dalam Apache, serta tolak berkas internal.
 
 **Mailserver** (`config/dms/`)
 - `postfix-main.cf`: VRFY mati, HELO wajib, banner tanpa versi, `smtpd_tls_auth_only`, batas laju AUTH 15 per menit per IP (subnet Roundcube dikecualikan), batas kesalahan.
@@ -117,13 +117,13 @@ Status: `Selesai` berarti perubahan ada di repositori. `Sebagian` berarti ada ke
 |---|---|
 | LXC privileged | Root di kontainer sama dengan root di host Proxmox. Bila kontainer Docker ditembus, host terancam. Disarankan LXC unprivileged dengan nesting dan keyctl, atau VM. Detail di [KELAYAKAN-2GB.md](KELAYAKAN-2GB.md). |
 | CSP memerlukan `unsafe-inline` dan `unsafe-eval` | Batasan Roundcube. Tetap diperlukan sanitasi dan pembaruan Roundcube yang rutin. |
-| Tebak password lewat webmail | Roundcube tidak meneruskan IP klien ke Dovecot (tidak ada `x-originating-ip` pada IMAP ID), jadi fail2ban DMS melihat semua login webmail dari IP kontainer Roundcube dan subnet itu dikecualikan agar tidak memblokir semua pengguna. Perlindungan yang ada: `login_rate_limit` Roundcube per IP klien nyata, batas laju per akun di Rspamd untuk pengiriman, kebijakan password kuat. Untuk tambahan, pasang fail2ban di host yang membaca `docker logs roundcube` (baris `Login failed for ... from IP`) dan memblokir port 443, lalu uji dengan hati-hati. Serangan langsung ke 993/587 terlihat dengan IP asli dan diblokir fail2ban DMS. |
+| Tebak password lewat webmail | Roundcube tidak meneruskan IP klien ke Dovecot (tidak ada `x-originating-ip` pada IMAP ID), jadi fail2ban DMS melihat semua login webmail dari IP kontainer Roundcube dan subnet itu dikecualikan agar tidak memblokir semua pengguna. Perlindungan yang ada: `login_rate_limit` Roundcube per IP klien nyata, batas laju per akun di Rspamd untuk pengiriman, kebijakan password kuat. Mitigasi yang dapat ditambahkan (belum dipasang, perlu uji): kebijakan password kuat dan unik per akun, kunci per akun lewat `auth_policy` Dovecot, atau meneruskan IP klien ke Dovecot dengan `imap_login_trusted_networks` dan `imap_ident` Roundcube. Alternatifnya, pasang fail2ban di host yang membaca `docker logs roundcube` (baris `Login failed for ... from IP`) dan memblokir port 443, lalu uji dengan hati-hati. Serangan langsung ke 993/587 terlihat dengan IP asli dan diblokir fail2ban DMS. |
 | Verifikasi sertifikat mati pada mode uji | Hanya selama `CADDY_TLS=internal`. Lalu lintas tetap terenkripsi di jaringan Docker internal. |
 | Rahasia di environment kontainer | `ROUNDCUBE_DES_KEY` terlihat lewat `docker inspect` oleh pengguna dengan akses Docker (setara root). Akses ke grup `docker` harus dibatasi. |
 | Kunci privat TLS dan DKIM di disk host | `data/certs/privkey.pem` (600), `config/dms/rspamd/dkim/`. Backup terenkripsi. Batasi akses host. |
 | Migrasi imapsync memakai `--nosslcheck` | Sertifikat tidak diverifikasi, termasuk ke server cPanel lama. Aman hanya bila dijalankan dari jaringan tepercaya. Server baru diakses lewat 127.0.0.1. |
 | DANE/TLSA | Tidak diaktifkan. Memerlukan DNSSEC pada zona `bengkayangkab.go.id`, yang harus dipastikan ke pengelola `.go.id`. MTA-STS menjadi pengamanan utama. |
-| Mode MTA-STS `testing` | Kebijakan awal tidak memaksa. Naikkan ke `enforce` setelah TLS-RPT bersih beberapa minggu. |
+| Mode MTA-STS `testing` | Kebijakan awal tidak memaksa. Naikkan ke `enforce` setelah TLS-RPT bersih beberapa minggu. Baris `mx:` di berkas kebijakan ditulis tetap; ubah juga bila `MAIL_HOSTNAME` diganti. |
 | `cap_drop` Roundcube | Himpunan kapabilitas disusun dari analisis entrypoint, belum dicoba. Bila kontainer gagal start, hapus blok `cap_drop` dan `cap_add` sementara, lalu laporkan. |
 | ClamAV | Bila RAM host belum 4 GB, antivirus mati dan hanya Rspamd yang menyaring. |
 | Pembaruan | Tidak ada pembaruan otomatis. Jadwalkan pemeriksaan bulanan (bagian 7). |

@@ -20,7 +20,15 @@ webmail() { curl -ksf -o /dev/null --max-time 10 --resolve "${MAIL_HOSTNAME}:443
 hsts() { curl -ksI --max-time 10 --resolve "${MAIL_HOSTNAME}:443:127.0.0.1" "https://${MAIL_HOSTNAME}/" | grep -qi '^strict-transport-security:'; }
 no_server_header() { ! curl -ksI --max-time 10 --resolve "${MAIL_HOSTNAME}:443:127.0.0.1" "https://${MAIL_HOSTNAME}/" | grep -qi '^server:'; }
 installer_blocked() { [[ $(curl -ks -o /dev/null -w '%{http_code}' --max-time 10 --resolve "${MAIL_HOSTNAME}:443:127.0.0.1" "https://${MAIL_HOSTNAME}/installer/") == 404 ]]; }
-tls_old_rejected() { ! openssl s_client -connect 127.0.0.1:993 -servername "$MAIL_HOSTNAME" -tls1_1 </dev/null 2>&1 | grep -q 'BEGIN CERTIFICATE'; }
+# TLS 1.1 harus ditolak server. Lulus hanya bila server membalas alert/penolakan protokol.
+# Bila openssl lokal sendiri menolak TLS 1.1 (tanpa menghubungi server), hasilnya GAGAL, bukan lulus.
+tls_old_rejected() {
+  local out
+  out=$(openssl s_client -connect 127.0.0.1:993 -servername "$MAIL_HOSTNAME" -tls1_1 -cipher 'DEFAULT:@SECLEVEL=0' </dev/null 2>&1) || true
+  grep -q 'BEGIN CERTIFICATE' <<<"$out" && return 1
+  grep -qiE 'alert protocol version|alert handshake failure|wrong version number|handshake failure' <<<"$out"
+}
+tls12_ok() { openssl s_client -connect 127.0.0.1:993 -servername "$MAIL_HOSTNAME" -tls1_2 </dev/null 2>&1 | grep -q 'BEGIN CERTIFICATE'; }
 disk_ok() { [[ $(df --output=pcent "$ROOT_DIR" | tail -1 | tr -dc 0-9) -lt 85 ]]; }
 swap_on() { [[ $(awk '/SwapTotal/ {print $2}' /proc/meminfo) -gt 0 ]]; }
 env_perm() { [[ $(stat -c %a "$ROOT_DIR/.env") =~ ^(600|400)$ ]]; }
@@ -36,7 +44,8 @@ chk "webmail merespons" webmail
 chk "HSTS aktif" hsts
 chk "header Server tidak bocor" no_server_header
 chk "/installer/ diblokir (404)" installer_blocked
-chk "TLS 1.1 ditolak di 993" tls_old_rejected
+chk "TLS 1.2 diterima di 993" tls12_ok
+chk "TLS 1.1 ditolak di 993 (server membalas penolakan)" tls_old_rejected
 chk "izin .env 600" env_perm
 chk "disk data < 85%" disk_ok
 chk "swap aktif" swap_on

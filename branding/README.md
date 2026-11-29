@@ -7,6 +7,7 @@ Folder ini dipasang ke Roundcube (hanya baca) di `/var/www/html/plugins/branding
 | File | Fungsi | Keterangan |
 |------|--------|------------|
 | `Lambang_Kabupaten_Bengkayang.png` | Lambang resmi di halaman login dan header webmail. | PNG transparan 1145 x 1600 px (potret), sekitar 779 KB. Nama file ini dirujuk di `config/roundcube/custom.inc.php` dan `branding/custom.css`. |
+| `Lambang_Kabupaten_Bengkayang_200.png` | Salinan web (200 x 279 px, sekitar 14 KB) yang benar-benar dimuat browser lewat `skin_logo`. | Turunan dari berkas asli di atas, yang tetap menjadi acuan (kanonik) dan arsip. Dibuat ulang dengan perintah di bagian "Ukuran file". |
 | `favicon.ico` | Ikon tab browser. Dipasang menimpa favicon Elastic lewat `docker-compose.yml`. | Dibuat dari lambang, berisi 16, 32, dan 48 px. |
 | `custom.css` | Palet warna, tipografi, halaman login, daftar pesan, mode gelap. | - |
 
@@ -31,7 +32,18 @@ PY
 
 ## Ukuran file
 
-Lambang berukuran 779 KB. Browser mengunduhnya sekali lalu menyimpannya di cache. Bila halaman login terasa lambat di jaringan lambat, buat salinan kecil (misalnya lebar 240 px) dengan nama berbeda, lalu ubah satu baris `ROUNDCUBE_LOGO` di `config/roundcube/custom.inc.php`. Berkas asli tetap disimpan di folder ini.
+Berkas asli `Lambang_Kabupaten_Bengkayang.png` (779 KB) tidak dimuat browser. `skin_logo` di `config/roundcube/custom.inc.php` memakai salinan `Lambang_Kabupaten_Bengkayang_200.png` (sekitar 14 KB). Jika berkas asli diganti, buat ulang salinannya:
+
+```bash
+python3 -m venv /tmp/v && /tmp/v/bin/pip install pillow
+/tmp/v/bin/python - <<'PY'
+from PIL import Image
+im = Image.open('branding/Lambang_Kabupaten_Bengkayang.png').convert('RGBA')
+w = 200
+r = im.resize((w, round(im.height * w / im.width)), Image.LANCZOS)
+r.quantize(256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE).save('branding/Lambang_Kabupaten_Bengkayang_200.png', optimize=True)
+PY
+```
 
 ## Palet warna
 
