@@ -67,8 +67,9 @@ body.task-login #layout, body.task-login #layout-content { background: transpare
   border: 0; text-align: center;
 }
 #login-form .formcontent { border-top: 0; }
+/* Gambar: branding/Lambang_Kabupaten_Bengkayang.png (diatur di config/roundcube/custom.inc.php). Rasio asli 1145 x 1600 (potret), jadi tinggi dibatasi. */
 #login-form img#logo, #login-form .logo, #login-form #logo {
-  display: block; max-width: 120px; max-height: 120px; width: auto; height: auto; margin: 0 auto 12px;
+  display: block; max-width: 120px; max-height: 140px; object-fit: contain; width: auto; height: auto; margin: 0 auto 12px;
 }
 #login-form form::before {
   content: "Pemerintah Kabupaten Bengkayang";

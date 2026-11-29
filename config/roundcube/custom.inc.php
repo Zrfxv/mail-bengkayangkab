@@ -1,9 +1,8 @@
 <?php
 // Penyesuaian Roundcube untuk bengkayangkab.go.id
 
-// Logo: pakai branding/logo.png jika ada, jika tidak branding/logo.svg (placeholder).
-// Cukup menaruh file di folder branding/, tanpa mengubah konfigurasi.
-define('ROUNDCUBE_LOGO', file_exists('/var/www/html/branding/logo.png') ? 'branding/logo.png' : 'branding/logo.svg');
+// Logo resmi: branding/Lambang_Kabupaten_Bengkayang.png (dipasang di /var/www/html/branding)
+define('ROUNDCUBE_LOGO', 'branding/Lambang_Kabupaten_Bengkayang.png');
 
 $config['product_name'] = 'Webmail Pemerintah Kabupaten Bengkayang';
 $config['skin'] = 'elastic';

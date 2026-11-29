@@ -15,6 +15,3 @@ config/dms/postfix-virtual.cf
 config/dms/dovecot-quotas.cf
 config/dms/opendkim/
 config/dms/rspamd/dkim/
-
-# Logo asli instansi (opsional, jika tidak ingin di-commit)
-# branding/logo.png

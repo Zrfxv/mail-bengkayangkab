@@ -1,14 +1,14 @@
 # Server Email bengkayangkab.go.id
 
 Stack email siap deploy di Docker untuk domain `bengkayangkab.go.id` dengan host `mail.bengkayangkab.go.id`.
-Dirancang untuk Ubuntu, RAM 2 GB, disk 50 GB (container LXC privileged di Proxmox).
+Dirancang untuk Ubuntu, RAM 2 GB, disk 50 GB (container LXC privileged di Proxmox, lihat [catatan LXC](#proxmox-lxc-privileged-nesting-dan-keyctl)).
 
 ## Komponen
 
 | Layanan | Image | Fungsi |
 |---|---|---|
 | mailserver | docker-mailserver | SMTP, IMAP, Rspamd, DKIM, fail2ban, sieve |
-| roundcube | roundcube/roundcubemail | Webmail (skin Elastic, logo instansi) |
+| roundcube | roundcube/roundcubemail | Webmail (skin Elastic, lambang `branding/Lambang_Kabupaten_Bengkayang.png`) |
 | caddy | caddy | HTTPS otomatis untuk webmail |
 
 ```
@@ -49,6 +49,17 @@ Server baru dapat disiapkan dan diuji lebih dulu sementara cPanel tetap melayani
 - [DNS, TLS, dan keamanan](docs/DNS-DAN-KEAMANAN.md)
 - [Pindah server, backup terjadwal](docs/PINDAH-SERVER.md)
 - [Logo, tema, dan pratinjau](branding/README.md)
+
+## Proxmox LXC: privileged, nesting, dan keyctl
+
+Container dibuat privileged (kotak Unprivileged tidak dicentang). Pada wizard pembuatan, kotak Nesting menjadi abu-abu dan mati bila Unprivileged tidak dicentang, sehingga fitur ini harus diaktifkan setelah container dibuat. Docker memerlukan `nesting` dan `keyctl`:
+
+1. Lewat web Proxmox: pilih container, Options > Features > Edit, centang Nesting dan keyctl, OK.
+2. Atau di shell host Proxmox: `pct set <CTID> --features nesting=1,keyctl=1`.
+3. Mulai ulang container: `pct reboot <CTID>` (perubahan fitur baru berlaku setelah restart).
+4. Di dalam container, uji: `docker run --rm hello-world`.
+
+Container privileged berarti root di dalam container sama dengan root di host, sehingga isolasinya lebih lemah. Pilihan yang lebih aman adalah container unprivileged dengan nesting dan keyctl, atau VM. Detail, risiko, dan pemecahan masalah ada di [docs/KELAYAKAN-2GB.md](docs/KELAYAKAN-2GB.md#pengaturan-lxc-proxmox).
 
 ## Keamanan
 

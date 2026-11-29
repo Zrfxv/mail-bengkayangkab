@@ -31,10 +31,37 @@ Sediakan swap 2 GB. Di LXC, swap diatur dari host Proxmox (Resources > Swap), bu
 
 ## Pengaturan LXC (Proxmox)
 
-- Container privileged, Ubuntu 22.04 atau 24.04.
-- Features: `nesting=1` dan `keyctl=1` (Options > Features, atau `pct set <id> -features nesting=1,keyctl=1`).
-- Jika Docker gagal memulai kontainer karena AppArmor, tambahkan di `/etc/pve/lxc/<id>.conf`: `lxc.apparmor.profile: unconfined`. Gunakan hanya bila diperlukan, karena melemahkan isolasi.
-- fail2ban di dalam DMS memerlukan modul iptables dari host. Bila tidak berfungsi, pasang fail2ban di host Proxmox atau matikan `ENABLE_FAIL2BAN`.
+Container saat ini dibuat privileged (Unprivileged tidak dicentang), Ubuntu 22.04 atau 24.04.
+
+### Mengaktifkan nesting dan keyctl
+
+Pada wizard pembuatan container, kotak Nesting abu-abu dan mati selama Unprivileged tidak dicentang. Aktifkan sesudah container dibuat. Docker membutuhkan keduanya:
+
+- Web Proxmox: pilih container, Options > Features > Edit, centang Nesting dan keyctl, lalu OK.
+- Atau di shell host Proxmox: `pct set <CTID> --features nesting=1,keyctl=1`.
+- Mulai ulang agar berlaku: `pct reboot <CTID>`.
+- Periksa di host: `pct config <CTID> | grep features` harus menampilkan `features: keyctl=1,nesting=1`.
+- Periksa di container: `docker run --rm hello-world`.
+
+### Privileged atau unprivileged
+
+| | Privileged (pilihan saat ini) | Unprivileged + nesting + keyctl (disarankan) | VM |
+|---|---|---|---|
+| Root di container | Sama dengan root di host (UID tidak dipetakan) | Dipetakan ke UID tinggi tanpa hak di host | Terpisah penuh |
+| Bila Docker atau kontainer ditembus | Penyerang berpotensi menguasai host Proxmox dan container lain | Dampak lebih terbatas | Paling terbatas |
+| Kemudahan | Paling sedikit kendala izin | Perlu penyesuaian kepemilikan folder bind mount | Sama seperti server biasa |
+
+Rekomendasi: gunakan unprivileged + nesting + keyctl atau VM, karena server email terpapar internet pada port 25, 465, 587, 993, 80, dan 443. Jalur privileged tetap didukung dan didokumentasikan di sini karena itu pilihan yang dipakai. Bila tetap privileged, kurangi risikonya dengan: tidak berbagi container dengan layanan lain, membatasi akses SSH ke IP admin, menjaga host Proxmox dan kernel tetap terbarui, serta tidak menambahkan `lxc.apparmor.profile: unconfined` kecuali terpaksa.
+
+Mengubah container yang sudah berisi data dari privileged ke unprivileged tidak dapat dilakukan lewat tombol. Caranya: backup dengan `scripts/backup.sh`, buat container unprivileged baru, pasang Docker, lalu pulihkan dengan `scripts/restore.sh` (lihat [PINDAH-SERVER.md](PINDAH-SERVER.md)). Kepemilikan folder `data/` mungkin perlu disesuaikan dengan pemetaan UID.
+
+### Kendala umum Docker di LXC
+
+- **AppArmor.** Kontainer gagal start dengan pesan seperti `AppArmor enabled on system but the docker-default profile could not be loaded` atau `permission denied` pada `runc`. Pastikan nesting aktif dan Ubuntu di host mendukung. Opsi terakhir di `/etc/pve/lxc/<CTID>.conf` pada host: `lxc.apparmor.profile: unconfined`. Ini melemahkan isolasi, terutama pada container privileged, sehingga pakai hanya bila perlu dan catat sebagai risiko sisa.
+- **Sysctl ditolak.** Pesan `open sysctl net.ipv4.ip_unprivileged_port_start: permission denied` atau `sysctl ... read-only file system` saat kontainer dibuat. Penyebabnya LXC membatasi `/proc/sys`. Pastikan nesting aktif, lalu mulai ulang container. Bila masih muncul, setel nilai sysctl tersebut di host atau di `/etc/pve/lxc/<CTID>.conf` (misalnya `lxc.sysctl.net.ipv4.ip_unprivileged_port_start = 0`), bukan di compose.
+- **fail2ban dan iptables.** fail2ban di dalam DMS butuh `NET_ADMIN` dan modul `ip_tables`, `iptable_filter`, `nf_conntrack` dari kernel host. Modul tidak dapat dimuat dari dalam container. Muat di host Proxmox: `modprobe ip_tables iptable_filter nf_conntrack` dan daftarkan di `/etc/modules-load.d/`. Bila tetap gagal, jalankan fail2ban di host atau matikan `ENABLE_FAIL2BAN` dan andalkan firewall host.
+- **Modul kernel lain.** Kernel adalah kernel host Proxmox. Docker memakai overlay2, sehingga modul `overlay` harus tersedia di host (`modprobe overlay`).
+- **Swap dan memori.** Diatur dari host (Resources > Memory dan Swap). Setelan `mem_limit` di compose tetap berfungsi bila cgroup v2 aktif di host.
 - Pasang Docker Engine dan plugin compose dari repositori resmi Docker.
 
 ## Rencana disk 50 GB

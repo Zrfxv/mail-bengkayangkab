@@ -62,4 +62,4 @@ Semua login webmail tampil di Dovecot dari satu IP kontainer Roundcube. Karena i
 
 ## Logo dan tampilan Roundcube
 
-Letakkan logo di `branding/logo.svg` atau `branding/logo.png`. Detail di [branding/README.md](../branding/README.md). Warna diatur di `branding/custom.css`.
+Lambang daerah ada di `branding/Lambang_Kabupaten_Bengkayang.png`. Detail di [branding/README.md](../branding/README.md). Warna diatur di `branding/custom.css`.
