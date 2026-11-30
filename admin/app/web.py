@@ -34,7 +34,7 @@ SEC_HEADERS = [
 ]
 PAGE_SIZE = 25
 STATIC_FILES = {"style.css", "app.js", "theme.js", "logo.png", "favicon.ico"}
-FILTERS = ("all", "off", "near", "full")
+FILTERS = ("all", "off", "near", "full", "limited")
 
 
 class Request:
@@ -586,6 +586,11 @@ class App:
             return "ok"
         return "full" if p >= 100 else "near" if p >= 80 else "ok"
 
+    @staticmethod
+    def is_limited(r):
+        """Terbatas: ada pembatasan kirim/terima, atau login diblokir."""
+        return r["send"] != "allow" or r["receive"] != "allow" or r["disabled"]
+
     @route("GET", "/accounts", "any")
     def accounts(self, req, sess, ctx):
         ctx["warn"] = self.usage_warning()
@@ -600,8 +605,11 @@ class App:
         counts["off"] = sum(1 for r in rows if r["disabled"])
         counts["near"] = sum(1 for r in rows if r["state"] == "near")
         counts["full"] = sum(1 for r in rows if r["state"] == "full")
+        counts["limited"] = sum(1 for r in rows if self.is_limited(r))
         if flt == "off":
             rows = [r for r in rows if r["disabled"]]
+        elif flt == "limited":
+            rows = [r for r in rows if self.is_limited(r)]
         elif flt in ("near", "full"):
             rows = [r for r in rows if r["state"] == flt]
         if sort == "usage":
@@ -666,7 +674,8 @@ class App:
         rs = self.store.get_restrictions(email)
         return Response(200, views.account_page(ctx, {"email": email, "used": used, "quota": q, "pct": views.pct(used, q),
                                                       "disabled": dis, "last": self.last.get().get(email),
-                                                      "send": rs["send"], "receive": rs["receive"]}))
+                                                      "send": rs["send"], "receive": rs["receive"],
+                                                      "webmail": self.cfg.webmail_url}))
 
     def pick_password(self, req, username):
         """Kembalikan (kata sandi, tampilkan_sekali). Lempar StoreError bila tidak lolos kebijakan."""

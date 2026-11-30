@@ -54,7 +54,8 @@ def csrf_field(ctx):
     return '<input type="hidden" name="csrf" value="%s">' % e(ctx["csrf"])
 
 
-NAV = [("/", "Ringkasan", "any"), ("/accounts", "Akun", "any"), ("/aliases", "Alias", "super"), ("/audit", "Audit", "super")]
+NAV = [("/", "Ringkasan", "any"), ("/accounts", "Akun", "any"), ("/aliases", "Alias", "super"),
+       ("/holdqueue", "Antrean tahan", "super"), ("/audit", "Audit", "super")]
 THEME_BTN = '<button type="button" class="btn small ghost theme" data-theme-toggle aria-label="Ganti tema terang atau gelap" title="Ganti tema">Tema</button>'
 
 
@@ -194,18 +195,30 @@ def accounts_page(ctx, d):
     rows = []
     for a in d["rows"]:
         st = a.get("state", "ok")
-        restrict = {"off": '<span class="tag off">Login dinonaktifkan</span>', "full": '<span class="tag off">Kuota penuh</span>',
-                    "near": '<span class="tag warn">Kuota hampir penuh</span>'}.get(st, '<span class="muted">Tidak ada</span>')
+        badges = []
+        if a["disabled"]:
+            badges.append('<span class="tag off">Login diblokir</span>')
+        if a.get("send") == "hold":
+            badges.append('<span class="tag warn">Kirim ditahan</span>')
+        elif a.get("send") == "suspend":
+            badges.append('<span class="tag off">Kirim ditangguhkan</span>')
+        if a.get("receive") == "suspend":
+            badges.append('<span class="tag off">Terima ditangguhkan</span>')
+        if st == "full":
+            badges.append('<span class="tag off">Kuota penuh</span>')
+        elif st == "near":
+            badges.append('<span class="tag warn">Kuota hampir penuh</span>')
+        restrict = " ".join(badges) or '<span class="muted">Tidak ada</span>'
         status = '<span class="tag off">nonaktif</span>' if a["disabled"] else '<span class="tag on">aktif</span>'
         aliases = ", ".join(e(x) for x in a["aliases"]) or "-"
         detail = ('<details class="detail"><summary>%s</summary><dl><dt>Kuota</dt><dd>%s</dd><dt>Status</dt><dd>%s</dd>'
                   '<dt>Login terakhir</dt><dd>%s</dd><dt>Alias menuju akun ini</dt><dd>%s</dd></dl></details>') % (
             e(a["email"]), e(fmt_quota(a["quota"])), status, e(a["last"] or "-"), aliases)
         chk = ('<td class="sel"><input type="checkbox" name="emails" value="%s" aria-label="Pilih %s" data-row-check></td>' % (e(a["email"]), e(a["email"]))) if sup else ""
-        rows.append('<tr>%s<td data-label="Akun @ Domain">%s</td><td data-label="Pembatasan / Status">%s %s</td>'
+        rows.append('<tr>%s<td data-label="Akun @ Domain">%s</td><td data-label="Pembatasan / Status">%s</td>'
                     '<td data-label="Penyimpanan">%s</td><td data-label="Login terakhir">%s</td>'
                     '<td class="act"><a class="btn small" href="/account?email=%s">Kelola</a></td></tr>' % (
-                        chk, detail, status, restrict, _storage(a), e(a["last"] or "-"), quote(a["email"])))
+                        chk, detail, restrict, _storage(a), e(a["last"] or "-"), quote(a["email"])))
     pager = ""
     if d["pages"] > 1:
         def lnk(n, label):
@@ -218,7 +231,7 @@ def accounts_page(ctx, d):
             lnk(d["page"] + 1, "Berikutnya") if d["page"] < d["pages"] else "", d["page"], d["pages"])
     tabs = "".join('<a class="tab%s" href="%s">%s <span class="count">%d</span></a>' % (
         " on" if d["filter"] == k else "", _aurl(d, filter=k, page=1), label, d["counts"][k])
-        for k, label in (("all", "Semua"), ("off", "Nonaktif"), ("near", "Kuota hampir penuh"), ("full", "Kuota penuh")))
+        for k, label in (("all", "Semua"), ("limited", "Terbatas"), ("off", "Nonaktif"), ("near", "Kuota hampir penuh"), ("full", "Kuota penuh")))
     flip = "asc" if d["dir"] == "desc" and d["sort"] == "email" else "desc"
     arrow = (" &#9650;" if d["dir"] == "asc" else " &#9660;") if d["sort"] == "email" else ""
     sel_h = '<th class="sel"><input type="checkbox" data-check-all aria-label="Pilih semua"></th>' if sup else ""
@@ -267,23 +280,106 @@ def new_account_page(ctx, domain, default_quota, form=None):
     return page("Tambah akun", body, ctx, "/accounts")
 
 
+def fmt_mb(n):
+    """Byte sebagai MB dengan 2 desimal, misalnya 71,57 MB."""
+    return num((n or 0) / 1048576.0) + " MB"
+
+
+def _quota_fields(quota):
+    unit = "unlimited" if not quota else "gb" if quota % 1024 == 0 else "mb"
+    val = "" if not quota else quota // 1024 if unit == "gb" else quota
+    opts = "".join('<option value="%s"%s>%s</option>' % (v, " selected" if v == unit else "", t)
+                   for v, t in (("mb", "MB"), ("gb", "GB"), ("unlimited", "Tanpa batas (Unlimited)")))
+    return val, opts
+
+
+RESTRICTIONS = (
+    ("receive", "Menerima surel", (("allow", "Izinkan", "Surel masuk diterima seperti biasa."),
+                                   ("suspend", "Tangguhkan", "Surel masuk ditolak sementara (kode 450). Server pengirim mencoba lagi nanti, surel tidak hilang."))),
+    ("send", "Mengirim surel", (("allow", "Izinkan", "Akun boleh mengirim seperti biasa."),
+                                ("suspend", "Tangguhkan", "Pengiriman ditolak dengan galat. Pakai bila akun diduga dibobol dan mengirim spam."),
+                                ("hold", "Tahan", "Surel diterima server lalu ditahan di antrean untuk diperiksa admin (menu Antrean tahan)."))),
+    ("login", "Login", (("allow", "Izinkan", "Pemilik bisa masuk ke webmail dan aplikasi surel."),
+                        ("suspend", "Tangguhkan", "Akun tidak bisa masuk sama sekali (webmail, IMAP, SMTP). Surel masuk tetap diterima."))),
+)
+_STATE_TEXT = {"allow": "Diizinkan", "suspend": "Ditangguhkan", "hold": "Ditahan"}
+
+
+def _restrictions_card(ctx, a, em):
+    cur = {"send": a.get("send", "allow"), "receive": a.get("receive", "allow"), "login": "suspend" if a["disabled"] else "allow"}
+    if ctx["role"] != "superadmin":
+        items = "".join('<li>%s: <strong>%s</strong></li>' % (e(label), _STATE_TEXT[cur[key]]) for key, label, _o in RESTRICTIONS)
+        return ('<section class="card" aria-labelledby="h-batas"><h2 id="h-batas">Pembatasan</h2><ul class="plain">%s</ul>'
+                '<p class="muted">Hanya superadmin yang dapat mengubah pembatasan.</p></section>' % items)
+    groups = []
+    for key, label, opts in RESTRICTIONS:
+        radios = "".join(
+            '<label class="opt"><input type="radio" name="%s" value="%s"%s><span><strong>%s</strong><small class="muted">%s</small></span></label>' % (
+                key, v, " checked" if cur[key] == v else "", t, e(d)) for v, t, d in opts)
+        groups.append('<fieldset class="restrict"><legend>%s</legend>%s</fieldset>' % (label, radios))
+    return ('<form method="post" action="/account/restrictions" class="card" data-confirm="Terapkan pembatasan ini ke akun?" aria-labelledby="h-batas">%s'
+            '<input type="hidden" name="email" value="%s"><h2 id="h-batas">Pembatasan</h2>'
+            '<p class="muted">Untuk menghentikan akun yang tiba-tiba mengirim spam: tangguhkan atau tahan pengiriman, lalu atur ulang kata sandi.</p>'
+            '<div class="restrict-grid">%s</div><button class="btn" type="submit">Simpan pembatasan</button></form>') % (csrf_field(ctx), em, "".join(groups))
+
+
 def account_page(ctx, a):
     em = e(a["email"])
-    f = lambda action, inner, extra="": ('<form method="post" action="%s" class="card" %s>%s<input type="hidden" name="email" value="%s">%s</form>'
-                                        % (action, extra, csrf_field(ctx), em, inner))
-    info = ('<div class="card"><h2>%s</h2><p>Status: %s</p><p>Terpakai %s dari %s</p>%s<p class="muted">Login terakhir: %s</p></div>' % (
-        em, "nonaktif" if a["disabled"] else "aktif", e(fmt_bytes(a["used"])), e(fmt_quota(a["quota"])), bar(a["pct"]), e(a["last"] or "-")))
-    out = info + f("/account/password", "<h2>Atur ulang kata sandi</h2>" + _pw_fields() + '<button class="btn" type="submit">Simpan kata sandi</button>')
-    if ctx["role"] == "superadmin":
-        out += f("/account/quota", '<h2>Ubah kuota</h2><label>Kuota (MB)<input name="quota_mb" type="number" min="10" max="102400" value="%s" required></label>'
-                 '<button class="btn" type="submit">Simpan kuota</button>' % e(a["quota"]))
-        out += f("/account/toggle", '<h2>%s akun</h2><input type="hidden" name="state" value="%s"><button class="btn ghost" type="submit">%s</button>' % (
-            "Aktifkan" if a["disabled"] else "Nonaktifkan", "enable" if a["disabled"] else "disable",
-            "Aktifkan" if a["disabled"] else "Nonaktifkan"), 'data-confirm="Ubah status akun ini?"')
-        out += f("/account/delete", '<h2>Hapus akun</h2><p class="muted">Login, kuota, dan alias menuju akun dihapus. Data surel di disk tidak dihapus.</p>'
-                 '<label>Ketik <strong>%s</strong> untuk konfirmasi<input name="confirm" required autocomplete="off"></label>'
-                 '<button class="btn danger" type="submit">Hapus akun</button>' % em, 'data-confirm="Hapus akun ini secara permanen?"')
-    return page(a["email"], out, ctx, "/accounts")
+    sup = ctx["role"] == "superadmin"
+    tags = ['<span class="tag %s">%s</span>' % (("off", "Login diblokir") if a["disabled"] else ("on", "Aktif"))]
+    if a.get("send") == "hold":
+        tags.append('<span class="tag warn">Kirim ditahan</span>')
+    elif a.get("send") == "suspend":
+        tags.append('<span class="tag off">Kirim ditangguhkan</span>')
+    if a.get("receive") == "suspend":
+        tags.append('<span class="tag off">Terima ditangguhkan</span>')
+    url = a.get("webmail") or ""
+    check = ('<a class="btn small ghost" href="%s" target="_blank" rel="noopener noreferrer">Cek Email</a>' % e(url)
+             if url.startswith(("https://", "http://")) else "")
+    out = ('<section class="card acct-head"><div><h2>%s</h2><p class="muted">Login terakhir: %s</p></div>'
+           '<div class="acct-tags">%s %s</div></section>') % (em, e(a["last"] or "-"), " ".join(tags), check)
+    out += ('<form method="post" action="/account/password" class="card" data-pwform autocomplete="off" aria-labelledby="h-aman">%s'
+            '<input type="hidden" name="email" value="%s"><h2 id="h-aman">Keamanan</h2>'
+            '<label for="pw">Kata sandi baru</label>'
+            '<div class="pwrow"><input id="pw" name="password" type="password" maxlength="128" autocomplete="new-password" data-pw-input required>'
+            '<button type="button" class="btn small ghost" data-pw-toggle aria-pressed="false">Tampilkan</button>'
+            '<button type="button" class="btn small ghost" data-pw-generate>Buat kata sandi</button>'
+            '<button type="button" class="btn small ghost" data-pw-copy hidden>Salin</button></div>'
+            '<div class="meter" data-pw-meter data-level="0"><span class="meter-bar"><i></i><i></i><i></i><i></i></span>'
+            '<span class="meter-text muted" aria-live="polite">Kekuatan: belum diisi</span></div>'
+            '<p class="muted" data-pw-note>Kata sandi dibuat server (16 karakter acak) dan hanya tampil di layar ini. Catat sebelum menyimpan.</p>'
+            '<button class="btn" type="submit">Simpan kata sandi</button></form>') % (csrf_field(ctx), em)
+    if a["quota"]:
+        p = pct_exact(a["used"], a["quota"])
+        cls = "crit" if p is not None and p >= 90 else "warn" if p is not None and p >= 70 else "ok"
+        usage = ('<p class="usage"><strong>%s</strong> / %s <span class="pct">%s%%</span></p>' % (
+            e(fmt_mb(a["used"])), e(fmt_mb(a["quota"] * 1048576)), e(num(p)) if p is not None else "?"))
+        meter = ('<progress class="bar wide %s" value="%d" max="100" aria-label="Pemakaian penyimpanan">%s%%</progress>' % (
+            cls, min(100, int(p or 0)), e(num(p or 0)))) if p is not None else ""
+    else:
+        usage = '<p class="usage"><strong>%s</strong> / Tanpa batas</p>' % e(fmt_mb(a["used"]))
+        meter = ""
+    out_store = '<section class="card" aria-labelledby="h-simpan"><h2 id="h-simpan">Penyimpanan</h2>%s%s' % (usage, meter)
+    if sup:
+        val, opts = _quota_fields(a["quota"])
+        out_store += ('<form method="post" action="/account/quota" data-quota-form>%s<input type="hidden" name="email" value="%s">'
+                      '<label for="qv">Kuota yang dialokasikan</label>'
+                      '<div class="pwrow"><input id="qv" name="quota_mb" type="number" min="1" max="102400" value="%s" inputmode="numeric" data-quota-num>'
+                      '<select name="quota_unit" aria-label="Satuan kuota" data-quota-unit>%s</select></div>'
+                      '<p class="muted">Pilih Tanpa batas untuk menghapus batas kuota. Pemakaian tidak terbatas bisa memenuhi disk server.</p>'
+                      '<button class="btn" type="submit">Simpan kuota</button></form>') % (csrf_field(ctx), em, e(val), opts)
+    else:
+        out_store += '<p class="muted">Kuota dialokasikan: %s. Hanya superadmin yang dapat mengubahnya.</p>' % e(fmt_quota(a["quota"]))
+    out += out_store + "</section>"
+    out += _restrictions_card(ctx, a, em)
+    if sup:
+        out += ('<form method="post" action="/account/delete" class="card danger-zone" data-confirm="Hapus akun ini secara permanen?">%s'
+                '<input type="hidden" name="email" value="%s"><h2>Hapus akun</h2>'
+                '<p class="muted">Login, kuota, dan alias menuju akun dihapus. Data surel di disk tidak dihapus.</p>'
+                '<label>Ketik <strong>%s</strong> untuk konfirmasi<input name="confirm" required autocomplete="off"></label>'
+                '<button class="btn danger" type="submit">Hapus akun</button></form>') % (csrf_field(ctx), em, em)
+    return page(a["email"], '<div class="manage">%s</div>' % out, ctx, "/accounts",
+                actions='<a class="btn small ghost" href="/accounts">Kembali ke daftar</a>')
 
 
 def aliases_page(ctx, aliases, domain):
@@ -360,27 +456,38 @@ def error_page(ctx, code, text):
 def holdqueue_page(ctx, state, age, rows, by_sender, results):
     """Daftar surel tertahan (hold) dan tombol lepas/hapus. Permintaan dijalankan mailserver, bukan panel."""
     if state == "missing":
-        note = ('<p class="warn">Laporan antrean tahan belum ada. Pastikan mailserver berjalan dan folder data/holdq sudah dibuat '
+        note = ('<p class="flash err">Laporan antrean tahan belum ada. Pastikan mailserver berjalan dan folder data/holdq sudah dibuat '
                 '(scripts/fix-permissions.sh). Lihat docs/ANTREAN-TAHAN.md.</p>')
     elif state == "stale":
-        note = '<p class="warn">Laporan terakhir diperbarui %d menit lalu, pemroses di mailserver mungkin berhenti.</p>' % (age // 60)
+        note = '<p class="flash err">Laporan terakhir diperbarui %d menit lalu, pemroses di mailserver mungkin berhenti.</p>' % (age // 60)
     else:
         note = '<p class="muted">Laporan diperbarui %d detik lalu.</p>' % age
-    f = lambda action, field, val, label, cls="btn small": (
-        '<form method="post" action="/holdqueue/action" class="inline">%s<input type="hidden" name="action" value="%s">'
+    f = lambda action, field, val, label, cls="btn small", confirm="": (
+        '<form method="post" action="/holdqueue/action" class="inline"%s>%s<input type="hidden" name="action" value="%s">'
         '<input type="hidden" name="%s" value="%s"><button class="%s" type="submit">%s</button></form>' % (
-            csrf_field(ctx), action, field, e(val), cls, label))
-    senders = "".join('<tr><td>%s</td><td>%d</td><td>%s %s</td></tr>' % (
-        e(s), n, f("release-sender", "sender", s, "Lepas semua"), f("delete-sender", "sender", s, "Hapus semua", "btn small danger"))
+            ' data-confirm="%s"' % e(confirm) if confirm else "", csrf_field(ctx), action, field, e(val), cls, label))
+    total = sum(by_sender.values())
+    senders = "".join(
+        '<tr><td data-label="Akun pengirim"><a href="/account?email=%s">%s</a></td><td data-label="Surel tertahan">%d</td><td class="act">%s %s</td></tr>' % (
+            quote(s), e(s), n, f("release-sender", "sender", s, "Lepas semua", confirm="Lepas %d surel dari %s agar terkirim?" % (n, s)),
+            f("delete-sender", "sender", s, "Hapus semua", "btn small danger", "Hapus permanen %d surel dari %s? Tidak bisa dibatalkan." % (n, s)))
         for s, n in sorted(by_sender.items(), key=lambda x: -x[1]))
-    items = "".join('<tr><td><code>%s</code></td><td>%s</td><td>%s</td><td>%s %s</td></tr>' % (
-        e(q), e(sender), e(fmt_bytes(size)), f("release", "qid", q, "Lepas"), f("delete", "qid", q, "Hapus", "btn small danger"))
+    items = "".join(
+        '<tr><td data-label="ID"><code>%s</code></td><td data-label="Pengirim">%s</td><td data-label="Ukuran">%s</td><td class="act">%s %s</td></tr>' % (
+            e(q), e(sender), e(fmt_bytes(size)), f("release", "qid", q, "Lepas", confirm="Lepas surel ini agar terkirim?"),
+            f("delete", "qid", q, "Hapus", "btn small danger", "Hapus permanen surel ini? Tidak bisa dibatalkan."))
         for q, size, sender in rows)
-    res = "".join("<tr><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+    res = "".join('<tr><td data-label="Waktu">%s</td><td data-label="Status">%s</td><td data-label="Pesan">%s</td></tr>' % (
         e(time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))), e(st), e(msg)) for t, _id, st, msg in results)
-    body = (note + '<form method="post" action="/holdqueue/action" class="inline">%s<input type="hidden" name="action" value="refresh">'
-            '<button class="btn small ghost" type="submit">Perbarui laporan</button></form>' % csrf_field(ctx)
-            + '<h2>Per pengirim</h2><table><tr><th>Pengirim</th><th>Jumlah</th><th>Aksi</th></tr>%s</table>' % (senders or '<tr><td colspan="3">Kosong</td></tr>')
-            + '<h2>Surel tertahan</h2><table><tr><th>ID</th><th>Pengirim</th><th>Ukuran</th><th>Aksi</th></tr>%s</table>' % (items or '<tr><td colspan="4">Kosong</td></tr>')
-            + '<h2>Hasil permintaan terakhir</h2><table><tr><th>Waktu</th><th>Status</th><th>Pesan</th></tr>%s</table>' % (res or '<tr><td colspan="3">Belum ada</td></tr>'))
-    return page("Antrean tahan", body, ctx, "")
+    body = (note + '<div class="toolbar"><div class="countbox"><span class="big">%d</span><span>surel tertahan</span></div>' % total
+            + '<form method="post" action="/holdqueue/action" class="inline">%s<input type="hidden" name="action" value="refresh">'
+              '<button class="btn small ghost" type="submit">Perbarui laporan</button></form></div>' % csrf_field(ctx)
+            + '<p class="muted">Surel di sini ditahan karena pengiriman akun diatur ke Tahan, atau ditahan oleh aturan lain. '
+              'Lepas bila sah, hapus bila spam. Panduan: docs/ANTREAN-TAHAN.md.</p>'
+            + '<h2>Per akun pengirim</h2><table class="tbl"><thead><tr><th>Akun</th><th>Jumlah</th><th></th></tr></thead><tbody>%s</tbody></table>' % (
+                senders or '<tr><td colspan="3" class="muted">Kosong.</td></tr>')
+            + '<h2>Surel tertahan</h2><table class="tbl"><thead><tr><th>ID</th><th>Pengirim</th><th>Ukuran</th><th></th></tr></thead><tbody>%s</tbody></table>' % (
+                items or '<tr><td colspan="4" class="muted">Kosong.</td></tr>')
+            + '<h2>Hasil permintaan terakhir</h2><table class="tbl"><thead><tr><th>Waktu</th><th>Status</th><th>Pesan</th></tr></thead><tbody>%s</tbody></table>' % (
+                res or '<tr><td colspan="3" class="muted">Belum ada.</td></tr>'))
+    return page("Antrean tahan", body, ctx, "/holdqueue")

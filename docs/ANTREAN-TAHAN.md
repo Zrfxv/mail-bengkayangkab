@@ -2,6 +2,8 @@
 
 Panel admin (bagian Kelola akun) dapat membatasi tiap akun. Hanya superadmin yang boleh mengubahnya, tiap perubahan dicatat di log audit (`batasi_send`, `batasi_receive`, `batasi_login`, `ubah_kuota`, `antrean_*`).
 
+Untuk langkah lengkap menangani akun yang mengirim spam, lihat [AKUN-SPAM.md](AKUN-SPAM.md).
+
 ## Jenis pembatasan
 
 | Pembatasan | Nilai | Mekanisme |
@@ -54,7 +56,7 @@ Postfix membaca tabel `texthash` saat proses `smtpd` dibuat. Agar tidak menunggu
 
 ## Batas kirim otomatis
 
-Rspamd sudah membatasi kirim per akun terautentikasi (`config/dms/rspamd/override.d/ratelimit.conf`): burst 200 penerima lalu 100 per jam. Pembatasan Kirim di atas adalah tindakan manual untuk akun yang terlanjur menyebar spam.
+Rspamd sudah membatasi kirim per akun terautentikasi (`config/dms/rspamd/override.d/ratelimit.conf`): burst 200 penerima lalu 100 per jam. Pembatasan Kirim di atas adalah tindakan manual untuk akun yang terlanjur menyebar spam. Cara mendeteksi dan menanganinya ada di [AKUN-SPAM.md](AKUN-SPAM.md).
 
 ## Kuota
 
@@ -70,7 +72,7 @@ Panel tidak punya akses ke Postfix. Alurnya:
 
 1. Panel menulis satu berkas `data/holdq/req/<32 hex>.req` berisi satu baris.
 2. `config/dms/holdq-worker.sh` (dipasang `user-patches.sh`, berjalan tiap 5 detik di mailserver sebagai root) membaca, memvalidasi, menjalankan, lalu menghapus berkas itu.
-3. Hasilnya ditulis ke `data/holdq/out/hold-report.tsv` (daftar surel tahan) dan `hold-results.tsv` (50 hasil terakhir). Panel membacanya di halaman `/holdqueue`.
+3. Hasilnya ditulis ke `data/holdq/out/hold-report.tsv` (daftar surel tahan) dan `hold-results.tsv` (50 hasil terakhir). Panel membacanya di halaman `/holdqueue` (menu **Antrean tahan**, superadmin): jumlah surel per akun pengirim, tombol lepas dan hapus per surel atau per akun, masing-masing dengan konfirmasi dan token CSRF.
 
 Aksi yang diizinkan (daftar putih, lainnya ditolak): `refresh`, `release ID`, `delete ID`, `release-sender email`, `delete-sender email`.
 

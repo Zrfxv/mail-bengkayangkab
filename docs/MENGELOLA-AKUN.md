@@ -268,10 +268,13 @@ Perintah ini tidak mencetak token: admin itu mendaftar ulang saat login berikutn
 |---|---|
 | Cari alamat email pengguna yang lupa | Menu **Akun** (halaman gaya cPanel: jumlah akun, kolom cari, tab filter, tabel dapat diurutkan, hapus massal), ketik sebagian nama di kolom cari. Daftar menampilkan alamat, kuota, pemakaian, dan login terakhir (bila terbaca dari log) |
 | Tambah akun | Menu **Akun**, tombol **+ Tambah akun** di kanan atas halaman itu (superadmin; tidak ada tombol di bilah menu atas). Isi nama sebelum `@`, password, dan kuota (bawaan `DEFAULT_QUOTA_MB`). Akun aktif dalam beberapa detik |
-| Reset password yang lupa | Buka akun, isi password baru di bagian **Ganti kata sandi**. Sampaikan password baru lewat jalur lain, minta pengguna menggantinya |
+| Reset password yang lupa | Buka akun (**Kelola**), bagian **Keamanan**: ketik password baru atau klik **Buat kata sandi** (acak dari server, tampil sekali), perhatikan meter kekuatan, lalu simpan. Sampaikan password baru lewat jalur lain, minta pengguna menggantinya |
 | Lihat pemakaian per pengguna | Kolom pemakaian di daftar akun dan halaman rincian akun |
 | Lihat total penyimpanan | Menu **Ringkasan**: penyimpanan server (terpakai dan tersisa), total per domain, dan akun yang memakai 80% kuota atau lebih |
-| Ubah kuota | Halaman akun, bagian **Ubah kuota** (superadmin) |
+| Ubah kuota | Halaman akun, bagian **Penyimpanan**: angka dan satuan MB atau GB, atau **Tanpa batas** (superadmin). Bar pemakaian hijau, kuning mulai 70%, merah mulai 90% |
+| Hentikan akun yang mengirim spam | Halaman akun, bagian **Pembatasan** (superadmin): Menerima, Mengirim (Izinkan, Tangguhkan, Tahan), Login. Daftar akun menandainya dengan lencana dan tab **Terbatas**. Panduan: [AKUN-SPAM.md](AKUN-SPAM.md) |
+| Periksa surel tertahan | Menu **Antrean tahan** (superadmin), lihat [ANTREAN-TAHAN.md](ANTREAN-TAHAN.md) |
+| Buka webmail akun | Tombol **Cek Email** di halaman akun (membuka tab baru, alamat dari `ADMIN_WEBMAIL_URL`, bawaan `https://MAIL_HOSTNAME`) |
 | Nonaktifkan atau hapus akun | Halaman akun (superadmin). Nonaktifkan menutup login tanpa menghapus surel; hapus tidak menghapus folder surel di disk |
 | Alias | Menu **Alias** (superadmin). Sumber alias hanya boleh di domain `ALLOWED_DOMAIN` |
 | Kelola admin panel | Menu **Admin** (superadmin): tambah admin, reset 2FA |
@@ -281,7 +284,7 @@ Pemakaian penyimpanan dibaca dari `maildirsize` bila ada, dan bila tidak ada pan
 
 ### Mengubah kuota
 
-- **Lewat panel:** halaman akun, bagian **Ubah kuota**, lalu simpan. Panel menulis `config/dms/dovecot-quotas.cf`.
+- **Lewat panel:** halaman akun, bagian **Penyimpanan**, lalu simpan. Panel menulis `config/dms/dovecot-quotas.cf`.
 - **Lewat CLI:** `docker exec mailserver setup quota set user@bengkayangkab.go.id 2G` (bagian 5). Panel dan CLI memakai berkas yang sama, jadi perubahan dari salah satunya terlihat di yang lain.
 
 Bila berkas akun diubah bersamaan lewat CLI dan panel, perubahan terakhir yang menulis berkas yang menang. Hindari memakai keduanya pada saat yang sama.

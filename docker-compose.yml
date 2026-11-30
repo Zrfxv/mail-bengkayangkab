@@ -212,6 +212,7 @@ services:
       ADMIN_MAIL_DIR: /var/mail
       ADMIN_USAGE_REPORT: /var/usage/usage-report.tsv
       ADMIN_HOLDQ_DIR: /holdq
+      ADMIN_WEBMAIL_URL: https://${MAIL_HOSTNAME}
       ADMIN_DATA_DIR: /data
       ADMIN_MAIL_LOG: /var/log/mail/mail.log
       # Retensi audit (hari, 0 = tanpa pemangkasan) dan batas sesi (docs/KEAMANAN.md)

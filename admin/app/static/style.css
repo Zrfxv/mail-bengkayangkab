@@ -137,3 +137,37 @@ progress.bar.crit::-moz-progress-bar { background: var(--crit); }
 .codes { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem .8rem; }
 .codes li { margin: 0; }
 .tbl td.act form { display: inline-block; margin-left: .3rem; }
+
+/* halaman Kelola akun */
+.manage { display: grid; gap: 16px; max-width: 760px; }
+.manage .card { margin: 0; }
+.manage h2 { margin: 0 0 10px; font-size: 18px; letter-spacing: .04em; text-transform: uppercase; color: var(--brand); }
+.manage .acct-head h2 { text-transform: none; letter-spacing: 0; color: var(--text); word-break: break-all; }
+.acct-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.acct-head p { margin: 0; }
+.acct-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pwrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+.pwrow input, .pwrow select { flex: 1 1 200px; min-width: 0; padding: 9px 11px; font: inherit; color: var(--text); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 8px; }
+.pwrow select { flex: 0 0 auto; }
+.pwrow input:disabled { opacity: .5; }
+.meter { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; }
+.meter-bar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; width: 160px; }
+.meter-bar i { height: 8px; border-radius: 4px; background: var(--border); }
+.meter[data-level="1"] i:nth-child(-n+1) { background: var(--crit); }
+.meter[data-level="2"] i:nth-child(-n+2) { background: var(--warn); }
+.meter[data-level="3"] i:nth-child(-n+3) { background: var(--ok); }
+.meter[data-level="4"] i { background: var(--ok); }
+.usage { margin: 0 0 6px; font-size: 18px; }
+progress.bar.wide { max-width: none; height: 16px; display: block; margin-bottom: 14px; }
+.restrict-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 14px; }
+fieldset.restrict { margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; }
+fieldset.restrict legend { font-weight: 700; padding: 0 6px; }
+label.opt { display: flex; gap: 8px; align-items: flex-start; font-weight: 400; margin: 0 0 8px; }
+label.opt input { margin-top: 4px; accent-color: var(--brand); }
+label.opt span { display: flex; flex-direction: column; }
+label.opt small { font-size: 13px; line-height: 1.35; }
+ul.plain { list-style: none; padding: 0; margin: 0 0 8px; }
+.danger-zone { border-color: var(--danger); }
+.danger-zone h2 { color: var(--danger); }
+.meter-text { font-size: 14px; }

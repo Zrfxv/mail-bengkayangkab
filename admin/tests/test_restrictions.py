@@ -185,6 +185,76 @@ class WebRestrictionTest(unittest.TestCase):
         self.assertIn(self.client().req("POST", "/password/generate", {"csrf": "x"})[0], (303, 403))
         self.assertEqual(self.c.req("GET", "/password/generate")[0], 405)
 
+    def test_manage_page_superadmin_controls_and_no_inline_script(self):
+        self.app.cfg.webmail_url = "https://mail.example.id"
+        self.c.post("/account/restrictions", email=A, send="hold", receive="suspend")
+        st, h, body = self.c.req("GET", "/account?email=" + A)
+        self.assertEqual(st, 200)
+        for name, vals in (("send", ("allow", "suspend", "hold")), ("receive", ("allow", "suspend")), ("login", ("allow", "suspend"))):
+            for v in vals:
+                self.assertRegex(body, r'<input type="radio" name="%s" value="%s"' % (name, v))
+        self.assertRegex(body, r'<input type="radio" name="send" value="hold" checked')
+        self.assertIn('action="/account/restrictions"', body)
+        self.assertIn('data-pw-generate', body)
+        self.assertIn('data-pw-toggle', body)
+        self.assertIn('data-pw-meter', body)
+        self.assertIn('name="quota_unit"', body)
+        self.assertIn('value="unlimited"', body)
+        self.assertIn('href="https://mail.example.id" target="_blank" rel="noopener noreferrer">Cek Email', body)
+        self.assertIn("Kirim ditahan", body)
+        self.assertIn("Terima ditangguhkan", body)
+        # CSP melarang skrip dan penangan sebaris: halaman hanya memuat skrip dari 'self'
+        self.assertNotRegex(body, r"<script(?![^>]*\ssrc=)")
+        self.assertNotRegex(body, r"(?i)\son[a-z]+\s*=")
+        self.assertNotIn("javascript:", body.lower())
+        self.assertNotIn(' style="', body)
+        self.assertIn("script-src 'self'", h["content-security-policy"])
+        self.assertIn("/static/app.js", body)
+
+    def test_manage_page_helpdesk_has_no_restriction_controls(self):
+        body = self.hd.req("GET", "/account?email=" + A)[2]
+        self.assertIn("/account/password", body)
+        self.assertNotIn('name="send"', body)
+        self.assertNotIn('name="receive"', body)
+        self.assertNotIn('name="login"', body)
+        self.assertNotIn("/account/restrictions", body)
+        self.assertNotIn("/account/quota", body)
+        self.assertIn("Hanya superadmin", body)
+        self.assertNotRegex(body, r"<script(?![^>]*\ssrc=)")
+
+    def test_webmail_link_hidden_without_config_and_unsafe_scheme(self):
+        self.assertNotIn("Cek Email", self.c.req("GET", "/account?email=" + A)[2])
+        self.app.cfg.webmail_url = "javascript:alert(1)"
+        self.assertNotIn("Cek Email", self.c.req("GET", "/account?email=" + A)[2])
+
+    def test_list_badges_and_limited_filter(self):
+        self.c.post("/accounts/new", local="siti", quota_mb="100", generate="1")
+        self.c.post("/account/restrictions", email=A, send="suspend", receive="suspend", login="suspend")
+        self.c.post("/account/restrictions", email=B, send="hold")
+        body = self.c.req("GET", "/accounts")[2]
+        for t in ("Kirim ditangguhkan", "Kirim ditahan", "Terima ditangguhkan", "Login diblokir", "Terbatas"):
+            self.assertIn(t, body)
+        lim = self.c.req("GET", "/accounts?filter=limited")[2]
+        self.assertIn(A, lim)
+        self.assertIn(B, lim)
+        self.c.post("/account/restrictions", email=A, send="allow", receive="allow", login="allow")
+        self.c.post("/account/restrictions", email=B, send="allow")
+        self.assertNotIn(A + "</summary>", self.c.req("GET", "/accounts?filter=limited")[2])
+
+    def test_holdqueue_page_nav_and_confirm_forms(self):
+        base = os.path.join(self.tmp, "holdq2")
+        os.makedirs(os.path.join(base, "out"))
+        self.app.holdq = HoldQueue(base)
+        with open(os.path.join(base, "out", "hold-report.tsv"), "w") as f:
+            f.write("#generated\t%d\n4ABCDEF1234\t2048\t%s\n5ABCDEF1234\t100\t%s\n" % (__import__("time").time(), A, A))
+        body = self.c.req("GET", "/holdqueue")[2]
+        self.assertIn('href="/holdqueue"', body)
+        self.assertNotIn('href="/holdqueue"', self.hd.req("GET", "/accounts")[2])
+        self.assertIn("<td data-label=\"Surel tertahan\">2</td>", body)
+        self.assertRegex(body, r'data-confirm="Hapus permanen surel ini')
+        self.assertIn('name="csrf"', body)
+        self.assertNotRegex(body, r"<script(?![^>]*\ssrc=)")
+
     def test_holdqueue_routes(self):
         base = os.path.join(self.tmp, "holdq")
         os.makedirs(os.path.join(base, "req"))
