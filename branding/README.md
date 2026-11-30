@@ -75,6 +75,10 @@ Sesudah:
 | Daftar pesan | Disajikan sebagai kartu putih bersudut 18 px dengan bayangan. Baris belum dibaca: putih dan tebal. Baris sudah dibaca: abu-abu sangat muda. Baris tinggi 60 sampai 70 px (nyaman). |
 | Kotak cari | Pil abu-hijau muda di atas daftar, berbayang dan berbingkai hijau saat fokus. |
 | Panel baca | Kartu putih bersudut, subjek besar tipis, foto kontak bulat. |
+| Halaman login | Kolom tengah bisa digulir (tidak lagi terdorong turun oleh `top: 16vh` bawaan Elastic), logo lebih besar (96 sampai 160 px, mengikuti tinggi layar) dengan jarak dekat ke kartu, kartu selebar 560 px agar judul muat satu baris. Bila harus dua baris, "Kabupaten Bengkayang" tetap utuh (`.gm-nowrap` di `branding.php`). |
+| Rel menu | Semua item (Tulis, E-mail, Kontak, Pengaturan, Mode terang, Informasi, Keluar) memakai ubin yang sama dengan tombol Tulis: ukuran, sudut 18 px, jarak, ikon di atas label, keadaan terpilih, hover, dan `:focus-visible`, di mode terang dan gelap. Di layar pendek ubin dimampatkan (tinggi di bawah 700 px), menjadi hanya ikon (di bawah 520 px), dan rel bisa digulir. |
+| Fokus daftar pesan | Baris pertama tidak tampak terfokus saat baru masuk atau memakai mouse. Indikator fokus baru tampil setelah tombol keyboard dipakai (kelas `gm-kbd` pada `<html>`, diatur `custom.js`). Bila `custom.js` gagal dimuat, indikator pada daftar pesan tetap tersembunyi. |
+| Tombol pemberitahuan | Tombol dalam kotak "konten jarak jauh diblokir" (`#message-objects .boxbuttons .btn`), kotak `.boxwarning`/`.boxinformation`, dan tautan header pesan (`.header-links a`) berbentuk pil hijau lambang (terisi untuk aksi utama, bergaris untuk aksi kedua), terang dan gelap. |
 | Tulis surel | Kartu dengan bayangan lebih dalam dan jarak dari tepi, tombol Kirim berbentuk pil. |
 | Mode gelap | Hijau kehitaman, kartu sedikit lebih terang dari latar, tombol Tulis hijau gelap berikon dan garis tepi putih. |
 | Ponsel | Satu kolom penuh, tanpa kartu melayang, tombol sentuh minimal 44 px. |

@@ -5,6 +5,7 @@
  *  - lingkaran inisial pengguna
  *  - teks dan warna peringatan pada indikator kuota penyimpanan (batang bawaan Roundcube tetap tampil)
  *  - tombol pilihan kepadatan tampilan (Nyaman / Ringkas)
+ *  - penyembunyian indikator fokus pada baris pertama daftar saat baru masuk (kelas gm-kbd)
  */
 (function () {
   'use strict';
@@ -49,6 +50,19 @@
       sidebar.insertBefore(a, sidebar.firstChild);
     }
     root.classList.add('gm-has-compose');
+  }
+
+  // Indikator fokus daftar pesan hanya untuk pengguna keyboard: kelas gm-kbd pada <html> dipasang saat
+  // tombol navigasi ditekan dan dilepas saat mouse atau sentuhan dipakai. Fokus lewat skrip (setelah masuk)
+  // tidak memasangnya, jadi baris pertama tidak tampak terfokus.
+  function initFocusMode() {
+    var keys = { Tab: 1, ArrowUp: 1, ArrowDown: 1, ArrowLeft: 1, ArrowRight: 1, Home: 1, End: 1, PageUp: 1, PageDown: 1, Enter: 1, ' ': 1 };
+    document.addEventListener('keydown', function (ev) {
+      if (keys[ev.key] && !ev.ctrlKey && !ev.metaKey && !ev.altKey) { root.classList.add('gm-kbd'); }
+    }, true);
+    ['mousedown', 'pointerdown', 'touchstart'].forEach(function (name) {
+      document.addEventListener(name, function () { root.classList.remove('gm-kbd'); }, true);
+    });
   }
 
   function initAvatar() {
@@ -143,7 +157,7 @@
   }
 
   ready(function () {
-    var steps = [initCompose, initAvatar, initDensity, initQuota];
+    var steps = [initFocusMode, initCompose, initAvatar, initDensity, initQuota];
     for (var i = 0; i < steps.length; i++) {
       try { steps[i](); } catch (e) { /* satu langkah gagal tidak boleh menghentikan yang lain */ }
     }
