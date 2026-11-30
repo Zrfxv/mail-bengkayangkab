@@ -288,13 +288,16 @@ Skrip repo dijalankan dengan `sudo`, karena `setup.sh` memakai `chown` dan membu
 ### 6.1 Clone
 
 ```bash
-# [CT] sebagai adminmail
-sudo mkdir -p /opt/mail && sudo chown adminmail:adminmail /opt/mail
-git clone <URL_REPO> /opt/mail
+# [CT] sebagai root (sudo -i), atau awali tiap perintah dengan sudo
+sudo mkdir -p /opt/mail
+sudo git config --global --add safe.directory /opt/mail    # sekali saja
+sudo git clone <URL_REPO> /opt/mail
 cd /opt/mail
-git checkout main      # atau cabang yang dipakai: git branch -a
+sudo git checkout main      # atau cabang yang dipakai: git branch -a
 ls
 ```
+
+Biarkan `/opt/mail` dimiliki root. **Jangan** menjalankan `chown -R adminmail:adminmail /opt/mail` (atau `chown -R` lain pada folder ini): folder `data/` memakai pemilik berbeda per layanan (panel 10001, Roundcube 33, surel 5000, sisanya root), sehingga `chown -R` merusak izinnya dan Caddy atau panel mulai menolak dengan `permission denied`. Jalankan `git` dan semua skrip repo dengan `sudo` (git sebagai root, perintah `git config --global --add safe.directory /opt/mail` cukup sekali agar git tidak menolak folder). Bila terlanjur, pulihkan dengan `sudo scripts/fix-permissions.sh` (lihat bagian 15).
 
 Ganti `<URL_REPO>` dengan alamat repositori. Semua perintah berikutnya dijalankan dari `/opt/mail` (path ini juga dipakai contoh cron di [DNS-DAN-KEAMANAN.md](DNS-DAN-KEAMANAN.md) dan [PINDAH-SERVER.md](PINDAH-SERVER.md)). Logo sudah ada di `branding/` dan tidak perlu disalin.
 
@@ -699,6 +702,9 @@ Pilih salah satu, cron atau timer, bukan keduanya. Salin backup ke luar server s
 | Memori habis (`Killed`, kontainer restart, `OOMKilled`) | ClamAV dan mailserver butuh RAM | `free -h`, `sudo docker stats --no-stream`, `sudo docker inspect -f '{{.State.OOMKilled}}' mailserver`. Pastikan RAM 4096 dan swap 2048. Bila masih kurang, `ENABLE_CLAMAV=0` dan `MEM_MAILSERVER=1024m` di `.env`, lalu `sudo docker compose up -d`. |
 | Disk penuh | Log, image, backup | `df -h`, `sudo docker system df`, `sudo docker image prune`. Periksa juga `lvs` di Proxmox (bagian 1.1). |
 | Panel admin: kolom Terpakai `?` dan Pemakaian "tidak diketahui" pada semua akun, ada banner "Laporan pemakaian ... belum ada" | Laporan `data/usage/usage-report.tsv` tidak pernah ditulis. Penyebab di versi lama: skrip laporan hanya dipasang oleh `user-patches.sh`, yang dijalankan DMS hanya saat kontainer mailserver DIBUAT. `git pull` lalu `docker compose up -d` tidak membuat ulang mailserver (definisinya tidak berubah), jadi skrip tidak pernah jalan. Selain itu jadwalnya lewat cron (keluarannya dibuang, gagal diam-diam) dan berkas ditaruh di `/var/mail` yang izinnya diatur DMS/Dovecot, dan laporan lebih tua dari 6 jam diabaikan tanpa tanda. Panel (UID 10001) tidak boleh membaca kotak surel vmail (0700), jadi tanpa laporan hasilnya "tidak diketahui" | `sudo scripts/setup.sh` (membuat `data/usage` 755), `sudo docker compose up -d --force-recreate mailserver admin`, tunggu 1 menit, lalu `sudo scripts/check-usage-report.sh`. Log: `sudo docker logs mailserver 2>&1 \| grep user-patches` dan `data/usage/usage-report.err`. Skrip pemeriksa memastikan laporan ada, berumur < 30 menit, mencantumkan semua akun, dan terbaca dari `admin-panel`; `healthcheck.sh` memanggilnya. Banner yang sama tampil di panel saat laporan hilang atau macet. |
+| `permission denied` di log Caddy atau panel admin (`sudo docker compose logs --tail=100 caddy admin`), data tidak terbaca, setelah `chown -R` pada `/opt/mail` | `chown -R` menimpa pemilik `data/` (panel 10001, Roundcube 33, surel 5000, sisanya root). `setup.sh` versi lama hanya memperbaiki `data/admin` sebagai folder, bukan isinya | `sudo scripts/fix-permissions.sh` (rekursif, aman diulang, wajib root; `setup.sh` juga memanggilnya), lalu `sudo docker compose up -d --force-recreate caddy admin roundcube`. |
+| `docker compose` memperingatkan `The "xxxx" variable is not set. Defaulting to a blank string` dan Caddy gagal memuat basic auth | Hash bcrypt di `ADMIN_BASIC_HASH` tidak dikutip. Tanda `$` dibaca compose sebagai variabel (mis. `$2a$14$...`). Mengisi kata sandi biasa (bukan hash) juga merusak Caddy | Bungkus hash dengan kutip tunggal: `ADMIN_BASIC_HASH='$2a$14$...'`. Cara paling aman: `sudo scripts/admin-basic-auth.sh` (mencetak hash valid dan bisa menulisnya ke `.env`), lalu `sudo docker compose up -d caddy`. Bila tidak ingin basic auth, kosongkan `ADMIN_BASIC_HASH`. |
+| Panel admin menampilkan galat 500 atau "Terjadi galat internal." | Galat di aplikasi (sering izin `data/admin` atau `config/dms`) | `sudo docker compose logs --tail=100 admin` (ada traceback), lalu `sudo scripts/fix-permissions.sh` bila galatnya `PermissionError`. Lihat juga [MENGELOLA-AKUN.md](MENGELOLA-AKUN.md). |
 | Surel keluar masuk spam | PTR, SPF, DKIM, DMARC belum benar | Bagian 10 dan 11, uji dengan mail-tester.com. |
 | `setup.sh`: "Sertifikat belum tersedia" | Caddy belum menerbitkan sertifikat internal | `sudo docker compose logs caddy`, lalu jalankan ulang `sudo scripts/setup.sh`. |
 
@@ -786,7 +792,7 @@ sudo docker compose up -d --build admin caddy
 sudo docker compose ps admin caddy
 ```
 
-`setup.sh` memberi UID panel izin tulis pada **folder** `config/dms` (lewat `setfacl` bila ada, jika tidak `chown` folder tanpa `-R`). Izin berkas di dalamnya tidak diubah. Panel perlu izin pada folder karena menulis berkas sementara lalu me-rename-nya agar penulisan berkas akun atomik.
+`setup.sh` memanggil `scripts/fix-permissions.sh` (bisa juga dijalankan sendiri, rekursif dan idempoten): `data/admin` ke `ADMIN_UID:ADMIN_GID` (folder 700, berkas 600), `data/roundcube/db` ke 33:33, `data/caddy`, `data/certs`, `data/usage`, `data/mail-logs`, `backups`, `migration/logs` ke root (certs 700, usage 755), dan `data/mail-data` ke 5000:5000 (pengguna `docker`/vmail bawaan docker-mailserver v17). Skrip ini juga memberi UID panel izin tulis pada **folder** `config/dms` (lewat `setfacl` bila ada, jika tidak `chown` folder tanpa `-R`). Izin berkas di dalamnya tidak diubah. Panel perlu izin pada folder karena menulis berkas sementara lalu me-rename-nya agar penulisan berkas akun atomik.
 
 ### 17.4 Admin pertama dan 2FA
 
@@ -821,7 +827,7 @@ Setelah mengubah `ADMIN_ALLOW`: `sudo docker compose up -d caddy`. Uji dari IP d
 
 Pemecahan masalah singkat:
 
-- Panel gagal menulis akun ("izin ditolak"): jalankan ulang `sudo scripts/setup.sh`, atau periksa `ls -ld config/dms data/admin` (pemilik atau ACL harus UID `ADMIN_UID`).
+- Panel gagal menulis akun ("izin ditolak"): jalankan `sudo scripts/fix-permissions.sh` (atau ulang `sudo scripts/setup.sh`), atau periksa `ls -ld config/dms data/admin` (pemilik atau ACL harus UID `ADMIN_UID`).
 - IP di log audit tampak `172.28.0.x`: header `X-Real-IP` dari Caddy tidak sampai. Periksa `TRUSTED_PROXY` dan Caddyfile.
 <!-- panel-admin:selesai -->
 
