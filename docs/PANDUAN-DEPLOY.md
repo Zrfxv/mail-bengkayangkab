@@ -763,7 +763,10 @@ nano .env
 | Variabel | Arti |
 |---|---|
 | `ADMIN_HOSTNAME` | Hostname panel, bawaan `admin-mail.<DOMAIN>` |
-| `ADMIN_ALLOW` | Daftar CIDR yang boleh membuka panel, dipisah spasi. Bawaan `0.0.0.0/0 ::/0` (terbuka untuk semua). **Di produksi batasi**, mis. `203.0.113.10/32 10.8.0.0/24` |
+| `ADMIN_ALLOW` | Daftar CIDR yang boleh membuka panel, dipisah spasi. Bawaan `0.0.0.0/0 ::/0` (terbuka untuk semua). Batasi bila ada IP tetap atau VPN, mis. `203.0.113.10/32 10.8.0.0/24`. Bila tidak ada (IP kantor dinamis), biarkan terbuka dan pakai lapisan di bawah |
+| `ADMIN_BASIC_USER`, `ADMIN_BASIC_HASH` | Basic auth Caddy opsional di depan halaman login. Buat dengan `scripts/admin-basic-auth.sh`. Kosong = mati |
+| `AUDIT_RETENTION_DAYS` | Umur audit (hari) sebelum dipangkas otomatis. Bawaan 365, 0 = tidak dipangkas |
+| `ADMIN_SESSION_IDLE_MIN`, `ADMIN_SESSION_MAX_HOURS`, `ADMIN_ENROLL_TOKEN_HOURS` | Batas sesi diam (20 menit), sesi total (8 jam), dan masa token pendaftaran 2FA (24 jam) |
 | `MEM_ADMIN` | Batas memori kontainer, bawaan `96m` |
 | `ADMIN_UID`, `ADMIN_GID` | Pemilik proses panel dan folder `data/admin`, bawaan `10001` |
 | `DEFAULT_QUOTA_MB` | Kuota bawaan akun baru dan akun tanpa kuota sendiri (jadi `POSTFIX_MAILBOX_SIZE_LIMIT` di DMS), bawaan `1024`. Jangan 0 |
@@ -790,11 +793,13 @@ sudo docker compose ps admin caddy
 sudo docker compose exec -it admin python -m app.cli create-admin NAMA --role superadmin
 ```
 
-Bila kontainer `admin` belum berjalan, ganti `exec` dengan `run --rm`. Buka `https://admin-mail.bengkayangkab.go.id`, login, lalu daftarkan 2FA TOTP saat diminta (panel menampilkan kunci dan URI `otpauth://`, tanpa kode QR: ketik kunci itu ke aplikasi autentikator). Bila ponsel hilang, reset lewat superadmin lain di menu Admin, atau lewat CLI: `docker compose exec admin python -m app.cli reset-admin-totp NAMA`. Detail perintah: [MENGELOLA-AKUN.md](MENGELOLA-AKUN.md#admin-pertama-bootstrap).
+Perintah itu mencetak **token pendaftaran 2FA** (sekali pakai, berlaku 24 jam). Bila kontainer `admin` belum berjalan, ganti `exec` dengan `run --rm`. Buka `https://admin-mail.bengkayangkab.go.id`, isi nama, password, dan token (bagian "Pertama kali masuk?"), lalu daftarkan 2FA TOTP saat diminta (panel menampilkan kunci dan URI `otpauth://`, tanpa kode QR: ketik kunci itu ke aplikasi autentikator). Simpan **kode pemulihan** yang ditampilkan sesudahnya. Token baru: `docker compose exec admin python -m app.cli enroll-token NAMA`. Bila ponsel dan kode pemulihan hilang, reset lewat superadmin lain di menu Admin, atau lewat CLI: `docker compose exec admin python -m app.cli reset-admin-totp NAMA` (mencetak token baru). Detail perintah: [MENGELOLA-AKUN.md](MENGELOLA-AKUN.md#admin-pertama-bootstrap).
 
 Mode `CADDY_TLS=internal` menghasilkan sertifikat self-signed, dan browser akan memberi peringatan. Cookie sesi panel bertanda Secure, jadi panel tetap harus dibuka lewat HTTPS.
 
 ### 17.5 Batasi akses: IP allowlist atau VPN
+
+> Kantor tanpa VPN dan dengan IP dinamis: biarkan `ADMIN_ALLOW` terbuka, lalu aktifkan basic auth Caddy (`scripts/admin-basic-auth.sh`), pakai hostname panel yang sulit ditebak, dan tinjau audit secara berkala. Penjelasan, mTLS, dan panduan DNS dinamis: [KEAMANAN.md bagian 9](KEAMANAN.md#9-penguatan-akses-panel-admin). Log dan retensinya: [bagian 10](KEAMANAN.md#10-retensi-log).
 
 Panel mengelola semua akun email, jadi jangan dibiarkan terbuka ke seluruh internet. Pilihan, dari yang paling disarankan:
 

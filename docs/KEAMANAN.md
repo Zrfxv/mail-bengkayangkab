@@ -254,25 +254,146 @@ Panel di `admin/` (hostname `ADMIN_HOSTNAME`) memungkinkan admin email mengelola
 
 Alternatif yang ditolak: `docker.sock` (setara root di host, dan memberi kendali atas semua kontainer) serta helper berhak istimewa di sisi DMS (menambah permukaan serangan dan komponen yang harus dirawat). Dengan desain ini, kebocoran panel tidak memberi eksekusi perintah di host atau kontainer lain, tetapi memberi kendali atas akun email, yang tetap berdampak besar.
 
-**Kontrol autentikasi:** password admin di-hash dengan scrypt, 2FA TOTP wajib didaftarkan pada login pertama, sesi di cookie `__Host-sid` (Secure, HttpOnly, SameSite), peran `superadmin` dan `helpdesk`, dan percobaan login dibatasi (5 kegagalan per nama atau per IP, lalu kunci 30 detik berlipat dua sampai 15 menit; sesi habis setelah 15 menit diam atau 8 jam; soket klien habis waktu 15 detik). Pembatasan IP lewat `ADMIN_ALLOW`.
+**Kontrol autentikasi:** ringkasan di sini, rincian tiap kontrol ada di bagian 9 (Penguatan akses panel admin).
+
+- Password admin di-hash dengan scrypt. Kebijakan: minimal 12 karakter, 3 dari 4 jenis karakter, tidak sama dengan atau memuat nama pengguna atau nama domain, tidak berupa karakter berulang atau deret sederhana, dan tidak memuat kata umum (daftar kecil, termasuk varian leetspeak). Aturan yang sama dipakai untuk password kotak surel yang dibuat di panel.
+- 2FA TOTP wajib dan hanya dapat didaftarkan dengan **token pendaftaran sekali pakai** dari superadmin atau CLI. Password saja tidak pernah menampilkan rahasia TOTP. Kode pemulihan sekali pakai dibuat saat pendaftaran.
+- Pembatasan percobaan login per nama dan per IP dengan backoff eksponensial, tersimpan di disk, tanpa membedakan nama yang ada dan tidak ada.
+- Sesi di cookie `__Host-sid` (Secure, HttpOnly, SameSite=Strict). Habis setelah 20 menit diam atau 8 jam sejak login (dapat diatur), dan semua sesi pengguna dicabut saat password diganti atau 2FA direset.
+- Peran `superadmin` dan `helpdesk`. Pembatasan IP lewat `ADMIN_ALLOW` bersifat opsional; kontrol pengganti dijelaskan di bagian 9.
 
 **CSRF, CSP, dan header:** setiap permintaan POST membawa token CSRF. CSP `default-src 'none'` dengan skrip dan gaya hanya dari `'self'` (tanpa inline), `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `X-Robots-Tag: noindex`, HSTS dari Caddy. Aplikasi hanya memakai pustaka standar Python (tanpa dependensi pihak ketiga yang harus ditambal), tidak memakai `subprocess`, dan `dms_store` hanya membuka tiga berkas dengan nama tetap di `/dms`: `postfix-accounts.cf`, `dovecot-quotas.cf`, dan `postfix-virtual.cf`. Hal ini diuji otomatis (`admin/tests/test_dms_files.py`): semua operasi store dijalankan dengan `open`, `os.open`, `os.replace`, dan `tempfile.mkstemp` dipantau, lalu diperiksa bahwa tidak ada berkas lain di folder DMS yang dibuka (berkas pancingan seperti kunci DKIM tidak tersentuh). Uji itu hanya mencakup kode `dms_store`, bukan bagian lain aplikasi.
 
-**Audit:** login, kegagalan, perubahan akun, kuota, alias, dan pengelolaan admin dicatat di `data/admin/audit.log` tanpa password. Cookie dan header Authorization tidak masuk log Caddy.
+**Audit:** login (berhasil dan gagal), penguncian, perubahan akun, kuota, alias, token 2FA, dan pengelolaan admin dicatat di `data/admin/audit.log` tanpa password, token, atau rahasia TOTP. Entri lebih tua dari `AUDIT_RETENTION_DAYS` (bawaan 365) dipangkas otomatis, lihat bagian "Retensi log" di bawah. Cookie dan header Authorization tidak masuk log Caddy.
 
 **Hardening kontainer:** `read_only`, `tmpfs /tmp`, `cap_drop: ALL`, `no-new-privileges`, bukan root (UID 10001), `mem_limit` 96m, `pids_limit` 64.
 
 **Risiko sisa:**
 
 - Admin panel yang dibobol (password dan TOTP) dapat mereset password akun mana pun dan membaca surelnya lewat webmail. Karena itu 2FA, VPN atau IP allowlist, dan pemantauan log audit dianjurkan.
-- `ADMIN_ALLOW` bawaan terbuka untuk semua IP. Wajib dibatasi di produksi.
+- `ADMIN_ALLOW` bawaan terbuka untuk semua IP karena kantor tidak punya VPN dan IP-nya dinamis. Pembatasan IP bukan lagi satu-satunya pertahanan (lihat bagian 9), tetapi panel yang terbuka ke internet tetap diserang terus-menerus. Gunakan hostname yang tidak mudah ditebak, basic auth Caddy, dan pantau audit.
+- Penguncian per nama membuat penyerang dapat mengunci sementara (maksimal 15 menit per putaran) nama admin yang ia ketahui. Akibatnya admin itu tidak dapat masuk sampai kunci habis, tetapi penyerang tidak mendapat akses.
+- Kode pemulihan dan token pendaftaran yang bocor setara dengan faktor kedua. Perlakukan seperti password.
 - `config/dms/user-patches.sh` dijalankan DMS sebagai root. Berkas itu, `dovecot.cf`, `postfix-main.cf`, `fail2ban-jail.cf`, skrip yang dipasangnya, dan `rspamd/` dipasang ro di kontainer panel, jadi panel yang dibobol tidak dapat menimpanya. Sisanya: berkas DMS lain yang belum ada di folder (mis. `postfix-master.cf`) dapat dibuat panel dan dimuat DMS saat restart. Tambahkan berkas baru ke daftar mount ro di `docker-compose.yml` bila Anda membuatnya. Mount ro baru berlaku setelah `docker compose up -d admin`, dan hanya bila berkas itu ada saat kontainer dibuat. Belum diuji dengan Docker.
 - Berkas sementara `.tmp-*` dapat tertinggal di `config/dms` bila panel dimatikan paksa saat menulis. DMS mengabaikannya; hapus manual.
 - Orang yang dapat menjangkau panel dapat mengunci sementara nama admin yang diketahuinya dengan login gagal berulang. Batasi `ADMIN_ALLOW`.
 - Penulisan bersamaan lewat CLI DMS dan panel tidak dikunci satu sama lain.
 - Hash scrypt dan rahasia TOTP di `data/admin/admins.json` ikut backup (terenkripsi).
 
-**Yang belum diuji untuk panel:** `docker build` dan menjalankan image `python:3.12-alpine3.23` (uji hanya di Python 3.11 lokal), pembacaan berkas akun oleh DMS/Dovecot sungguhan, penguraian `mail.log` DMS sungguhan, tampilan di browser, `docker compose up` (YAML hanya dibaca dengan parser), perilaku `ADMIN_ALLOW` dan `X-Real-IP` pada permintaan nyata (hanya `caddy validate`), penerbitan Let's Encrypt untuk hostname panel, serta pembuatan izin `setfacl`/`chown` oleh `setup.sh` (hanya `bash -n`). Tidak ada uji penetrasi. Juga belum dijalankan: mount ro bersarang di atas bind mount rw (Docker), cron `usage-report` di DMS 17 (skrip hanya diuji dengan `BASE` sementara), `dovecot-lda -o quota_enforce=no` di Dovecot 2.4 sungguhan (opsi ini ada di dokumentasi resmi, tetapi jalur biner `/usr/lib/dovecot/dovecot-lda` di DMS 17 belum dicek; kegagalan kini dicatat lewat `logger`), dan uji izin baca untuk pengguna non-root hanya dijalankan manual lewat `setpriv` (uji otomatis dilewati bila berjalan sebagai root).
+**Yang belum diuji untuk panel:** `docker build` dan menjalankan image `python:3.12-alpine3.23` (uji hanya di Python 3.11 lokal), pembacaan berkas akun oleh DMS/Dovecot sungguhan, penguraian `mail.log` DMS sungguhan, tampilan di browser, `docker compose up` (YAML hanya dibaca dengan parser), perilaku `ADMIN_ALLOW` dan `X-Real-IP` pada permintaan nyata (hanya `caddy validate`), penerbitan Let's Encrypt untuk hostname panel, serta pembuatan izin `setfacl`/`chown` oleh `setup.sh` (hanya `bash -n`). Tidak ada uji penetrasi. Untuk penguatan bagian 9 belum dijalankan: alur token, kode pemulihan, dan penguncian di peramban sungguhan (diuji lewat klien HTTP Python), basic auth Caddy di dalam Docker Compose (hanya Caddy lokal), mTLS (hanya kerangka), jail dan aksi fail2ban di host, pemangkasan audit harian di kontainer yang berjalan berhari-hari (diuji lewat pemanggilan langsung), serta logrotate DMS. Juga belum dijalankan: mount ro bersarang di atas bind mount rw (Docker), cron `usage-report` di DMS 17 (skrip hanya diuji dengan `BASE` sementara), `dovecot-lda -o quota_enforce=no` di Dovecot 2.4 sungguhan (opsi ini ada di dokumentasi resmi, tetapi jalur biner `/usr/lib/dovecot/dovecot-lda` di DMS 17 belum dicek; kegagalan kini dicatat lewat `logger`), dan uji izin baca untuk pengguna non-root hanya dijalankan manual lewat `setpriv` (uji otomatis dilewati bila berjalan sebagai root).
+
+## 9. Penguatan akses panel admin
+
+Kantor tidak punya VPN dan IP-nya dinamis, jadi `ADMIN_ALLOW` dibiarkan kosong (terbuka). Pertahanan diganti dengan lapisan berikut. Semua kontrol aplikasi diuji otomatis di `admin/tests`. Yang bergantung pada Docker, fail2ban, atau browser belum dijalankan (lihat akhir bagian ini).
+
+### 9.1 Pendaftaran 2FA wajib dengan token sekali pakai
+
+Sebelumnya admin yang belum mendaftarkan 2FA mendapat rahasia TOTP setelah memasukkan password saja. Sekarang:
+
+1. Superadmin membuat admin di menu **Kelola admin**, atau lewat CLI (`python -m app.cli create-admin NAMA`). Panel atau CLI menampilkan **token pendaftaran** sekali saja (format `ABCD-EFGH-JKLM-NPQR-STUV`, sekitar 100 bit). Hanya hash SHA-256 token yang disimpan di `data/admin/admins.json`.
+2. Token berlaku 24 jam (`ADMIN_ENROLL_TOKEN_HOURS`) dan hanya sekali pakai. Tombol **Buat token 2FA** (atau `python -m app.cli enroll-token NAMA`) membuat token baru bila habis. **Reset 2FA** membuat token baru sekaligus.
+3. Admin yang belum terdaftar login dengan nama, password, **dan** token. Tanpa token yang sah, jawabannya sama dengan password salah (HTTP 401, pesan yang sama), dan rahasia TOTP tidak pernah dikirim. Rahasia TOTP dibuat ulang saat token dipakai.
+4. Selama belum selesai mendaftar, semua halaman lain dialihkan ke `/enroll`.
+5. Setelah kode 6 digit benar, panel menampilkan **10 kode pemulihan** sekali saja. Kode di-hash, sekali pakai, dan dipakai di kolom kode 2FA saat login bila ponsel hilang. Menu **Kode pemulihan 2FA** (butuh password) membuat ulang kode dan mencabut yang lama. Login dengan kode pemulihan dicatat di audit dan memunculkan peringatan.
+
+Serahkan password awal dan token lewat jalur yang berbeda.
+
+### 9.2 Percobaan login: per akun, per IP, backoff eksponensial
+
+- Lima kegagalan bebas, lalu kunci 30 detik yang berlipat dua tiap kegagalan berikutnya sampai 15 menit. Berlaku terpisah untuk nama admin dan untuk IP klien (IP asli dari `X-Real-IP` Caddy).
+- Hitungan dilupakan setelah 24 jam tanpa kegagalan baru. Keadaan disimpan di `data/admin/lockout-user.json` dan `lockout-ip.json` (kunci di-hash, izin 600), sehingga memulai ulang kontainer tidak mengosongkan hukuman.
+- Kunci dihitung dari teks nama yang diketik, bukan dari ada atau tidaknya akun. Nama yang tidak ada terkunci, ditolak, dan dijawab persis sama dengan nama yang ada, dan password tetap dihash dengan scrypt untuk nama yang tidak ada agar waktunya mirip. Tidak ada enumerasi nama lewat pesan, kode status, atau penguncian.
+- Peringatan di audit: `login_gagal` (tiap kegagalan, dibatasi 120 baris per menit, lalu satu baris `login_gagal_banjir`), `lockout_mulai` (tiap kali kunci mulai), `login_terkunci` (percobaan saat terkunci, paling sering sekali per menit per IP), dan `login_ok_setelah_gagal` (login berhasil setelah 3 kegagalan atau lebih). Pembatasan baris mencegah serangan membanjiri audit dan menggeser riwayat yang sah.
+- Tiap kegagalan juga menulis `ADMIN_LOGIN_FAILED ip=...` ke stderr kontainer `admin-panel` (terbaca lewat `docker compose logs admin`).
+
+### 9.3 Sesi dan header
+
+- Sesi habis setelah `ADMIN_SESSION_IDLE_MIN` menit tanpa aktivitas (bawaan 20) dan `ADMIN_SESSION_MAX_HOURS` jam sejak login (bawaan 8). Id sesi dirotasi saat login. Mengganti password atau mereset 2FA mencabut **semua** sesi pengguna itu, termasuk sesi yang sedang dipakai. Sesi hanya di memori, jadi memulai ulang kontainer mencabut semuanya.
+- Cookie: `__Host-sid`, Secure, HttpOnly, SameSite=Strict, Path=/.
+- Header dari aplikasi dan dari blok Caddy panel: CSP `default-src 'none'` dengan `script-src`, `style-src`, `img-src`, `font-src`, `connect-src` hanya `'self'` (tanpa inline), `frame-ancestors 'none'`, `base-uri 'none'`, `form-action 'self'`; `X-Frame-Options: DENY`; `X-Content-Type-Options: nosniff`; `Referrer-Policy: no-referrer`; `X-Robots-Tag: noindex, nofollow`; HSTS dari Caddy. Aplikasi menambah `Cache-Control: no-store` untuk semua halaman dinamis (termasuk yang menampilkan token atau kode pemulihan). Caddy melayani `/robots.txt` dengan `Disallow: /`. Header `Authorization` tidak diteruskan ke aplikasi dan tidak dicatat.
+
+### 9.4 Lapisan basic auth Caddy (opsional)
+
+Tidak bergantung pada IP, sehingga cocok untuk kantor dengan IP dinamis. Penyerang harus melewati basic auth sebelum dapat menyentuh halaman login panel.
+
+```bash
+scripts/admin-basic-auth.sh      # minta nama dan kata sandi, cetak hash bcrypt
+# tempel dua baris hasilnya ke .env (ADMIN_BASIC_HASH memakai kutip tunggal), lalu:
+docker compose up -d caddy
+```
+
+Aktif hanya bila `ADMIN_BASIC_HASH` terisi. Bila kosong, blok `basic_auth` di `config/caddy/Caddyfile` tidak pernah cocok (matcher `@basic_on`). Kata sandi basic auth harus berbeda dari password panel. Peramban meminta kredensial sekali per sesi peramban, lalu halaman login panel (password, 2FA) muncul.
+
+Diuji dengan Caddy 2.11.9: `caddy validate` lolos dengan dan tanpa variabel, dan permintaan nyata ke Caddy lokal menghasilkan 401 tanpa kredensial, 401 dengan kata sandi salah, dan 200 dengan kata sandi benar. Tidak diuji: perilaku di Docker Compose dan ACME.
+
+### 9.5 mTLS (sertifikat klien) sebagai opsi
+
+Cara paling kuat bila admin hanya memakai beberapa komputer tetap: Caddy hanya menerima peramban yang memegang sertifikat klien yang diterbitkan CA internal. Tidak diaktifkan di repositori ini karena butuh CA dan distribusi sertifikat ke tiap komputer admin. Kerangkanya, di blok `{$ADMIN_HOSTNAME}`:
+
+```caddyfile
+tls {$CADDY_TLS} {
+	protocols tls1.2 tls1.3
+	client_auth {
+		mode require_and_verify
+		trust_pool file /etc/caddy/admin-clients-ca.pem
+	}
+}
+```
+
+Langkah: buat CA kecil (mis. `step-ca` atau `openssl`), terbitkan satu sertifikat klien per admin (PKCS#12 untuk diimpor ke peramban), simpan sertifikat CA publik di `config/caddy/admin-clients-ca.pem`, mount ke kontainer Caddy, dan cabut dengan mengganti CA bila sertifikat hilang (Caddy tidak memeriksa CRL secara bawaan). Kerangka ini belum diuji di repositori ini. Periksa dokumentasi [client_auth Caddy](https://caddyserver.com/docs/caddyfile/directives/tls#client_auth) sebelum memakainya.
+
+### 9.6 Hostname yang tidak mudah ditebak
+
+`admin-mail.bengkayangkab.go.id` mudah ditebak pemindai. Hostname tersembunyi bukan kontrol keamanan, tetapi mengurangi lalu lintas pemindaian otomatis. Rekomendasi: ganti `ADMIN_HOSTNAME` ke nama acak yang panjang, mis. `kelola-7f3k9q2x.bengkayangkab.go.id`, dan buat rekaman A untuknya. Catatan: sertifikat Let's Encrypt dicatat publik di log Certificate Transparency, sehingga nama itu dapat ditemukan lewat crt.sh. Untuk benar-benar menyembunyikannya, gunakan sertifikat wildcard (`*.bengkayangkab.go.id`, butuh DNS-01) agar nama tidak muncul sendiri. Karena itu hostname acak hanya melengkapi, bukan menggantikan, lapisan lain.
+
+### 9.7 ADMIN_ALLOW dengan IP dinamis
+
+Bila ingin membatasi IP walau IP kantor dinamis:
+
+- **DNS dinamis:** `ADMIN_ALLOW` hanya menerima CIDR, bukan nama DNS. Pakai layanan DNS dinamis di router kantor, lalu skrip cron di server yang memperbarui `.env` dari hasil `dig +short nama-kantor.contoh-ddns.net` dan menjalankan `docker compose up -d caddy` bila IP berubah. Tanpa jeda pembaruan, admin terkunci dari panel sampai skrip berjalan, jadi jalankan tiap 5 menit dan simpan cara masuk lewat CLI di server. Skrip ini tidak disertakan dan belum diuji.
+- **Rentang ISP:** bila ISP selalu memberi IP dari satu blok (mis. /24), izinkan blok itu. Cakupannya lebih lebar daripada satu IP, jadi tetap pasangkan dengan basic auth.
+- **VPN murah:** WireGuard atau Tailscale di satu komputer kantor atau di server ini memberi IP tetap tanpa membeli IP statis.
+
+### 9.8 fail2ban untuk panel admin
+
+**Tidak layak di dalam kontainer `mailserver`.** fail2ban DMS berjalan di kontainer itu, hanya membaca log kontainer itu, dan memblokir lewat iptables/nftables di network namespace kontainer itu. Log panel (audit dan stderr) ada di kontainer `admin-panel` dan Caddy, dan lalu lintas panel masuk lewat Caddy, bukan lewat mailserver. Memasang filter di DMS tidak akan membaca log panel, dan blokir di namespace mailserver tidak menghentikan paket ke Caddy. Karena itu `config/dms/fail2ban-jail.cf` tidak diubah.
+
+**Penggantinya adalah penguncian di dalam aplikasi** (bagian 9.2), yang aktif tanpa komponen tambahan.
+
+**Opsi tambahan di host (opsional, belum diuji):** `config/fail2ban-host/` berisi filter dan jail untuk fail2ban yang dipasang di **host** (bukan kontainer). Filter membaca `data/admin/audit.log` dan mencocokkan baris `"action": "login_gagal"` dengan IP klien asli. Aksinya memakai chain `DOCKER-USER` karena lalu lintas ke kontainer tidak melewati chain `INPUT`. Pasang dengan menyalin ke `/etc/fail2ban/filter.d/` dan `/etc/fail2ban/jail.d/`, ubah `logpath`, lalu `fail2ban-client reload`. Uji regex terhadap baris audit asli ada di `admin/tests/test_web.py` (`test_fail2ban_filter_matches_audit_line`), tetapi fail2ban sendiri dan aksi iptables belum dijalankan di sini. Server ini berupa kontainer LXC (lihat bagian fail2ban dan nftables di LXC pada "Yang belum diuji"), sehingga hak mengubah firewall di host mungkin tidak ada. Bila begitu, jangan andalkan jail ini.
+
+### 9.9 Residu risiko setelah penguatan
+
+- Penyerang yang memegang password, perangkat 2FA, dan melewati basic auth tetap mendapat akses penuh sesuai perannya. Pantau `login_ok_setelah_gagal`, `login` dengan hasil `kode_pemulihan`, dan IP asing di audit.
+- Basic auth hanya satu kata sandi bersama. Ganti bila ada admin yang pergi.
+- Penguncian per nama bisa dipakai untuk menolak layanan sementara (maksimal 15 menit per putaran).
+- HTTP basic auth, CSP, dan header tidak melindungi dari peramban admin yang terinfeksi.
+- Tidak ada pemberitahuan aktif (surel atau pesan) untuk peringatan; peringatan hanya ada di audit dan log kontainer. Tinjau menu **Audit** secara berkala.
+
+## 10. Retensi log
+
+Jawaban singkat: **tidak perlu menghapus log secara manual untuk penggunaan normal.** Semua log di bawah dibatasi ukuran atau umurnya secara otomatis. Yang perlu perhatian manual hanya `migration/logs/` dan arsip `backups/` bila `backup.sh` tidak berjalan.
+
+| Log | Lokasi | Dibatasi oleh | Perlu hapus manual? |
+|---|---|---|---|
+| Audit panel admin | `data/admin/audit.log` (+ `.1` sampai `.3`) | Umur: `AUDIT_RETENTION_DAYS` (bawaan 365, 0 = mati), dipangkas saat panel mulai dan tiap hari. Ukuran: berkas diputar tiap 5 MB, paling banyak 4 berkas (sekitar 20 MB) | Tidak |
+| Penguncian login | `data/admin/lockout-*.json` | Maksimal 5000 entri per berkas, hitungan lama dibuang | Tidak |
+| Log kontainer Docker | `/var/lib/docker/containers/*` (json-file) | `x-logging` di `docker-compose.yml`: 10 MB x 5 berkas per kontainer, jadi paling banyak 50 MB per kontainer, 4 kontainer (mailserver, roundcube, admin-panel, caddy) | Tidak |
+| Log Caddy (akses dan galat) | stderr kontainer `caddy`, ikut log Docker di atas | Sama dengan log Docker. Tidak ada berkas log Caddy di disk | Tidak |
+| Log surel DMS | `data/mail-logs/` (`mail.log`, dll.), dipetakan ke `/var/log/mail` | logrotate di dalam DMS: bawaan DMS `LOGROTATE_INTERVAL=weekly` dan `LOGROTATE_COUNT=4`, jadi sekitar 4 minggu. Variabel ini tidak disetel di compose, sehingga memakai bawaan. Aktif karena `ENABLE_FAIL2BAN=1` (DMS 17 hanya mengatur logrotate bila fail2ban aktif) | Tidak, tetapi belum diuji di kontainer sungguhan |
+| Laporan pemakaian | `data/usage/usage-report.tsv` | Ditimpa tiap 5 menit, satu berkas | Tidak |
+| Log migrasi imapsync | `migration/logs/<tanggal>-<mode>/` | **Tidak ada pembatasan.** Satu folder per proses, satu berkas per akun | **Ya**, hapus setelah migrasi selesai dan diverifikasi: `rm -r migration/logs/<folder>`. Isinya nama folder dan galat, bisa memuat alamat surel |
+| Backup | `backups/mail-*.tar.gz*` | `scripts/backup.sh` menghapus berkas lebih tua dari `BACKUP_RETENTION_DAYS` (bawaan 14) tiap kali berjalan | Tidak bila cron backup berjalan. Bila berhenti, backup menumpuk |
+| Log fail2ban DMS | di dalam kontainer DMS | Ikut logrotate DMS (sama dengan `mail.log`) | Tidak |
+
+**Perkiraan ukuran audit.** Satu baris sekitar 230 byte. Pemakaian normal (beberapa admin, sekitar 100 baris per hari) sekitar 23 KB per hari, kira-kira 8 MB per tahun, jadi 365 hari muat dalam batas 20 MB. Bila rata-rata melebihi sekitar 240 baris per hari (batas 20 MB dibagi 365 hari), batas ukuran tercapai lebih dulu dan riwayat menjadi lebih pendek dari 365 hari, karena berkas tertua dibuang oleh rotasi ukuran. Ini sengaja: disk tidak dapat dipenuhi audit. Serangan login besar-besaran dibatasi oleh pembatasan baris di bagian 9.2 sehingga tidak menghabiskan riwayat dengan cepat.
+
+**Cara kerja pemangkasan.** `AuditLog.prune()` menulis ulang berkas tanpa entri lebih tua dari batas, lewat berkas sementara dan `os.replace` (atomik), sambil memegang kunci yang sama dengan penulisan audit, jadi entri baru tidak hilang. Berkas rotasi yang kosong dihapus. Baris yang tidak terbaca dipertahankan. Peristiwa pemangkasan dicatat sebagai `audit_pangkas`. Untuk mengubah masa simpan, ubah `AUDIT_RETENTION_DAYS` di `.env` lalu `docker compose up -d admin`. Aturan retensi data pribadi (mis. ketentuan arsip pemerintah daerah) perlu dicek ke bagian hukum atau kearsipan; 365 hari adalah nilai awal, bukan nasihat hukum.
+
+**Cadangan.** `data/admin` ikut backup terenkripsi, jadi entri audit yang sudah dipangkas masih ada di backup lama sampai backup itu dihapus (14 hari bawaan).
+
+Memeriksa pemakaian disk log: `sudo du -sh data/admin data/mail-logs migration/logs backups` dan `sudo du -sh /var/lib/docker/containers`.
+
 <!-- panel-admin:selesai -->
 
 ## Sumber

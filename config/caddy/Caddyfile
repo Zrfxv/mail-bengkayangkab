@@ -101,6 +101,23 @@
 	@denied not remote_ip {$ADMIN_ALLOW:0.0.0.0/0 ::/0}
 	respond @denied "Forbidden" 403
 
+	# Mesin pencari: robots.txt melarang semua, ditambah header X-Robots-Tag di atas
+	handle /robots.txt {
+		header Content-Type "text/plain; charset=utf-8"
+		respond `User-agent: *
+Disallow: /
+` 200
+	}
+
+	# Lapisan kedua (opsional): HTTP basic auth sebelum halaman login panel.
+	# Aktif hanya bila ADMIN_BASIC_HASH di .env terisi (hash bcrypt dari scripts/admin-basic-auth.sh).
+	# Bila kosong, matcher tidak cocok dan nilai bawaan di bawah (hash bcrypt dari sandi acak yang
+	# dibuang, hanya agar Caddyfile valid) tidak pernah dipakai.
+	@basic_on expression "{$ADMIN_BASIC_HASH:}" != ""
+	basic_auth @basic_on {
+		{$ADMIN_BASIC_USER:admin} {$ADMIN_BASIC_HASH:$2a$14$5GbxkA9ZkpkdJ.0OpAZML.6g4135ixLS.CUb5IqOnCSFWuokwhjmG}
+	}
+
 	request_body {
 		max_size 64KB
 	}
@@ -118,6 +135,8 @@
 	reverse_proxy admin:8080 {
 		# Caddy adalah proxy terluar: IP klien asli diteruskan sebagai X-Real-IP
 		header_up X-Real-IP {remote_host}
+		# Kredensial basic auth lapisan pertama tidak perlu sampai ke aplikasi
+		header_up -Authorization
 		header_down -Server
 	}
 }

@@ -87,10 +87,13 @@ class WebTest(unittest.TestCase):
     def login(self, name, pw):
         c = self.client()
         c.req("GET", "/login")
-        st, h, _ = c.post("/login", username=name, password=pw, code="")
+        token = self.app.admins.create_enroll_token(name)
+        st, h, _ = c.post("/login", username=name, password=pw, code="", token=token)
         self.assertEqual((st, h["location"]), (303, "/enroll"))
         c.req("GET", "/enroll")
-        self.assertEqual(c.post("/enroll", code=auth.totp_now(self.app.admins.get(name)["totp"]))[0], 303)
+        st, _, body = c.post("/enroll", code=auth.totp_now(self.app.admins.get(name)["totp"]))
+        self.assertEqual(st, 200)   # halaman kode pemulihan, tampil sekali
+        self.last_recovery = re.findall(r'<code class="secret">([A-Z0-9]{5}-[A-Z0-9]{5})</code>', body)
         return c
 
     def login_totp(self, name, pw):
@@ -327,7 +330,7 @@ class WebTest(unittest.TestCase):
         c = self.client()
         c.req("GET", "/login")
         before = c.cookie
-        c.post("/login", username="budi", password=SUPER_PW, code="")
+        c.post("/login", username="budi", password=SUPER_PW, code="", token=self.app.admins.create_enroll_token("budi"))
         self.assertNotEqual(before, c.cookie)
 
     def test_csrf_required(self):
@@ -437,7 +440,7 @@ class WebTest(unittest.TestCase):
     def test_enroll_gate_and_change_password(self):
         c = self.client()
         c.req("GET", "/login")
-        c.post("/login", username="budi", password=SUPER_PW, code="")
+        c.post("/login", username="budi", password=SUPER_PW, code="", token=self.app.admins.create_enroll_token("budi"))
         st, h, _ = c.req("GET", "/accounts")
         self.assertEqual((st, h["location"]), (303, "/enroll"))
         c2 = self.login("sari", HELP_PW)
@@ -445,6 +448,223 @@ class WebTest(unittest.TestCase):
         st, h, _ = c2.post("/password", old=HELP_PW, new="Burung-Hijau-Baru-66", new2="Burung-Hijau-Baru-66")
         self.assertEqual((st, h["location"]), (303, "/login"))
         self.assertEqual(c2.req("GET", "/accounts")[1]["location"], "/login")  # sesi lama tidak berlaku
+
+    # ---- hardening (FEAT-003) ---------------------------------------
+    def audit_text(self):
+        with open(os.path.join(self.cfg.data_dir, "audit.log")) as f:
+            return f.read()
+
+    def test_unenrolled_password_only_never_gets_secret(self):
+        secret = self.app.admins.get("budi")["totp"]
+        c = self.client()
+        c.req("GET", "/login")
+        st, h, body = c.post("/login", username="budi", password=SUPER_PW, code="")
+        self.assertEqual(st, 401)
+        self.assertNotIn(secret, body)
+        for path in ("/enroll", "/", "/accounts", "/recovery"):
+            st, h, body = c.req("GET", path)
+            self.assertEqual((st, h["location"]), (303, "/login"), path)
+            self.assertNotIn(secret, body)
+        self.assertEqual(self.app.admins.get("budi")["totp"], secret)
+        # token salah atau kedaluwarsa tidak cukup
+        st, _, body = c.post("/login", username="budi", password=SUPER_PW, code="", token="AAAA-BBBB-CCCC-DDDD-EEEE")
+        self.assertEqual(st, 401)
+        expired = self.app.admins.create_enroll_token("budi", ttl=-1)
+        self.assertEqual(c.post("/login", username="budi", password=SUPER_PW, code="", token=expired)[0], 401)
+        self.assertIn("login_gagal", self.audit_text())
+
+    def test_valid_token_once_then_enroll_blocks_other_pages_and_recovery_codes(self):
+        token = self.app.admins.create_enroll_token("sari")
+        c = self.client()
+        c.req("GET", "/login")
+        st, h, _ = c.post("/login", username="sari", password=HELP_PW, code="", token=token)
+        self.assertEqual((st, h["location"]), (303, "/enroll"))
+        for path in ("/", "/accounts", "/password", "/recovery"):
+            self.assertEqual(c.req("GET", path)[1]["location"], "/enroll", path)
+        st, _, body = c.req("GET", "/enroll")
+        self.assertIn(self.app.admins.get("sari")["totp"], body)
+        # token sekali pakai
+        c2 = self.client()
+        c2.req("GET", "/login")
+        self.assertEqual(c2.post("/login", username="sari", password=HELP_PW, code="", token=token)[0], 401)
+        self.assertEqual(c.post("/enroll", code="000000")[0], 303)   # kode salah, tetap terkunci di /enroll
+        st, _, body = c.post("/enroll", code=auth.totp_now(self.app.admins.get("sari")["totp"]))
+        self.assertEqual(st, 200)
+        codes = re.findall(r'<code class="secret">([A-Z0-9]{5}-[A-Z0-9]{5})</code>', body)
+        self.assertEqual(len(codes), 10)
+        self.assertEqual(c.req("GET", "/")[0], 200)
+        self.assertNotIn(codes[0], c.req("GET", "/recovery")[2])
+        log = self.audit_text()
+        self.assertNotIn(token, log)
+        self.assertNotIn(codes[0], log)
+
+    def test_recovery_code_login_regenerate(self):
+        self.login("budi", SUPER_PW)
+        codes = self.last_recovery
+        c = self.client()
+        c.req("GET", "/login")
+        st, h, _ = c.post("/login", username="budi", password=SUPER_PW, code=codes[0])
+        self.assertEqual((st, h["location"]), (303, "/"))
+        self.assertIn("kode pemulihan", c.req("GET", "/")[2])
+        c2 = self.client()
+        c2.req("GET", "/login")
+        self.assertEqual(c2.post("/login", username="budi", password=SUPER_PW, code=codes[0])[0], 401)   # sekali pakai
+        self.assertIn("kode_pemulihan", self.audit_text())
+        # buat ulang butuh kata sandi
+        c.req("GET", "/recovery")
+        st, h, _ = c.post("/recovery", password="salah-salah")
+        self.assertEqual(st, 303)
+        st, _, body = c.post("/recovery", password=SUPER_PW)
+        self.assertEqual(st, 200)
+        new = re.findall(r'<code class="secret">([A-Z0-9]{5}-[A-Z0-9]{5})</code>', body)
+        self.assertEqual(len(new), 10)
+        c3 = self.client()
+        c3.req("GET", "/login")
+        self.assertEqual(c3.post("/login", username="budi", password=SUPER_PW, code=codes[1])[0], 401)
+
+    def test_superadmin_issues_token_and_reset_returns_token(self):
+        c = self.login("budi", SUPER_PW)
+        c.req("GET", "/admins")
+        st, h, _ = c.post("/admins/enroll-token", name="sari")
+        body = c.follow((st, h, ""))[2]
+        m = re.search(r'<code id="gp" class="secret">([A-Z0-9]{4}(?:-[A-Z0-9]{4}){4})</code>', body)
+        self.assertIsNotNone(m)
+        self.assertIn("Buat token 2FA", body)
+        d = self.client()
+        d.req("GET", "/login")
+        self.assertEqual(d.post("/login", username="sari", password=HELP_PW, code="", token=m.group(1))[0], 303)
+        self.assertNotIn(m.group(1), self.audit_text())
+        # helpdesk tidak boleh
+        e = self.login("sari", HELP_PW)
+        self.assertEqual(e.post("/admins/enroll-token", name="budi")[0], 403)
+        # reset 2FA mencabut sesi dan memberi token baru
+        st, h, _ = c.post("/admins/reset-totp", name="sari")
+        self.assertIn("Token pendaftaran baru", c.follow((st, h, ""))[2])
+        self.assertEqual(e.req("GET", "/accounts")[1]["location"], "/login")
+        # admin baru lewat UI: kata sandi dan token tampil sekali
+        st, h, _ = c.post("/admins/new", name="dewi", role="helpdesk", generate="1", password="")
+        body = c.follow((st, h, ""))[2]
+        self.assertEqual(len(re.findall(r'class="secret"', body)), 2)
+        self.assertIn('id="gp1"', body)
+
+    def test_no_username_enumeration_and_backoff(self):
+        c = self.client()
+        c.req("GET", "/login")
+        seen = {}
+        for name in ("budi", "tidakada"):
+            seen[name] = [c.post("/login", username=name, password="salah-Salah-1", code="", token="")[0] for _ in range(1)]
+        self.assertEqual(seen["budi"], seen["tidakada"])
+        # lockout per akun: IP lain (X-Real-IP dipercaya hanya dari proksi, jadi uji lewat lock_user langsung)
+        for name in ("budi", "tidakada"):
+            for _ in range(3):
+                self.app.lock_user.fail("u:" + name)
+        bodies = []
+        for name in ("budi", "tidakada"):
+            self.app.lock_ip.success("i:127.0.0.1")
+            r = c.post("/login", username=name, password="salah-Salah-1", code="")
+            self.assertEqual(r[0], 401)             # kegagalan kelima
+            self.app.lock_ip.success("i:127.0.0.1")
+            r2 = c.post("/login", username=name, password=SUPER_PW, code="")
+            self.assertEqual(r2[0], 429)            # terkunci walau sandi benar, sama untuk nama tidak ada
+            bodies.append(re.sub(r'value="[^"]*"', "", r2[2]))
+        self.assertEqual(bodies[0], bodies[1])
+        self.assertAlmostEqual(self.app.lock_user.remaining("u:budi"), self.app.lock_user.remaining("u:tidakada"), delta=1.5)
+        log = self.audit_text()
+        self.assertIn('"login_gagal"', log)
+        self.assertIn('"lockout_mulai"', log)
+        self.assertIn('"login_terkunci"', log)
+
+    def test_ip_lockout_across_usernames_and_persistence(self):
+        c = self.client()
+        c.req("GET", "/login")
+        for i in range(5):
+            self.assertEqual(c.post("/login", username="u%d" % i, password="x", code="")[0], 401)
+        self.assertEqual(c.post("/login", username="budi", password=SUPER_PW, code="")[0], 429)
+        app2 = App(self.cfg)   # kontainer dimulai ulang: kunci tetap berlaku
+        self.assertGreater(app2.lock_ip.remaining("i:127.0.0.1"), 0)
+
+    def test_audit_alerts_throttled(self):
+        c = self.client()
+        c.req("GET", "/login")
+        for _ in range(5):
+            c.post("/login", username="budi", password="x", code="")
+        for _ in range(10):
+            c.post("/login", username="budi", password="x", code="")
+        self.assertEqual(self.audit_text().count('"login_terkunci"'), 1)
+
+    def test_fail2ban_filter_matches_audit_line(self):
+        c = self.client()
+        c.req("GET", "/login")
+        c.post("/login", username="budi", password="x", code="")
+        root = os.path.join(os.path.dirname(__file__), "..", "..")
+        conf = open(os.path.join(root, "config", "fail2ban-host", "filter.d", "admin-panel.conf")).read()
+        rx = re.search(r"^failregex\s*=\s*(.+)$", conf, re.M).group(1).strip()
+        rx = rx.replace("<HOST>", r"(?P<host>[0-9a-fA-F:.]+)")
+        hits = [m.group("host") for m in (re.search(rx, l) for l in self.audit_text().splitlines()) if m]
+        self.assertEqual(hits, ["127.0.0.1"])
+        ok = '{"ts": "2026-01-01 00:00:00", "admin": "x", "role": "", "ip": "1.2.3.4", "action": "login", "target": "", "result": "ok"}'
+        self.assertIsNone(re.search(rx, ok))
+        # nama admin berisi tiruan baris tidak dapat memalsukan IP (JSON meloloskan tanda kutip)
+        c.post("/login", username='x", "ip": "9.9.9.9", "action": "login_gagal"', password="x", code="")
+        hits = [m.group("host") for m in (re.search(rx, l) for l in self.audit_text().splitlines()) if m]
+        self.assertNotIn("9.9.9.9", hits)
+
+    def test_headers_and_no_store_authenticated(self):
+        c = self.login("budi", SUPER_PW)
+        for path in ("/", "/accounts", "/password", "/recovery", "/admins", "/audit"):
+            st, h, _ = c.req("GET", path)
+            self.assertEqual(st, 200, path)
+            self.assertEqual(h["cache-control"], "no-store", path)
+            self.assertIn("noindex", h["x-robots-tag"])
+            self.assertIn("default-src 'none'", h["content-security-policy"])
+            self.assertIn("frame-ancestors 'none'", h["content-security-policy"])
+            self.assertEqual(h["x-frame-options"], "DENY")
+        body = c.req("GET", "/admins")[2]
+        self.assertNotIn("<script>", body)
+        self.assertNotIn(" style=", body)
+        self.assertNotIn("onclick=", body)
+        self.assertIn("noindex", c.req("GET", "/static/app.js")[1]["x-robots-tag"])
+
+    def test_password_change_invalidates_all_sessions(self):
+        a = self.login("sari", HELP_PW)
+        b, (st, h, _) = self.login_totp("sari", HELP_PW)   # sesi kedua
+        self.assertEqual(st, 303)
+        self.assertEqual(b.req("GET", "/accounts")[0], 200)
+        a.req("GET", "/password")
+        st, h, _ = a.post("/password", old=HELP_PW, new="Burung-Hijau-Baru-66", new2="Burung-Hijau-Baru-66")
+        self.assertEqual((st, h["location"]), (303, "/login"))
+        self.assertEqual(b.req("GET", "/accounts")[1]["location"], "/login")
+        self.assertEqual(a.req("GET", "/accounts")[1]["location"], "/login")
+        # kata sandi lemah atau memuat nama pengguna ditolak
+        c = self.login("budi", SUPER_PW)
+        c.req("GET", "/password")
+        st, h, _ = c.post("/password", old=SUPER_PW, new="budi-Budi-2026-x", new2="budi-Budi-2026-x")
+        self.assertIn("nama pengguna", c.follow((st, h, ""))[2])
+
+    def test_idle_and_absolute_timeout_from_config(self):
+        self.assertEqual(self.app.sessions.idle, 1200)
+        self.assertEqual(self.app.sessions.absolute, 28800)
+        cfg = Config.from_env({"ADMIN_SESSION_IDLE_MIN": "7", "ADMIN_SESSION_MAX_HOURS": "3"})
+        self.assertEqual((cfg.idle_timeout, cfg.absolute_timeout), (420, 10800))
+
+    def test_mailbox_password_policy_in_panel(self):
+        c = self.login("budi", SUPER_PW)
+        c.req("GET", "/accounts/new")
+        before = os.path.exists(os.path.join(self.cfg.dms_dir, "postfix-accounts.cf"))
+        for weak in ("Aaaaaa-Bbbbbb-1111", "Siti-A-bengkayangkab-1", "siti.a-Siti.a-12"):
+            st, _, body = c.post("/accounts/new", local="siti.a", quota_mb="100", password=weak)
+            self.assertEqual(st, 400, weak)
+        self.assertEqual(before, os.path.exists(os.path.join(self.cfg.dms_dir, "postfix-accounts.cf")))
+
+    def test_audit_pruned_on_startup(self):
+        path = os.path.join(self.cfg.data_dir, "audit.log")
+        ts = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - 400 * 86400))
+        with open(path, "a") as f:
+            f.write('{"ts": "%s", "admin": "x", "role": "", "ip": "1.1.1.1", "action": "kuno", "target": "", "result": "ok"}\n' % ts)
+        App(self.cfg)
+        text = self.audit_text()
+        self.assertNotIn('"kuno"', text)
+        self.assertIn('"audit_pangkas"', text)
 
 
 class CliTest(unittest.TestCase):
@@ -464,6 +684,10 @@ class CliTest(unittest.TestCase):
         finally:
             sys.stdin = old
         self.assertEqual(auth.AdminStore(tmp).list(), [("budi", "superadmin", False)])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["enroll-token", "budi"]), 0)
+        self.assertRegex(out.getvalue(), r"[A-Z0-9]{4}(-[A-Z0-9]{4}){4}")
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(cli.main(["reset-admin-totp", "budi"]), 0)
 

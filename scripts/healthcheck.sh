@@ -30,8 +30,8 @@ tls_old_rejected() {
 }
 tls12_ok() { openssl s_client -connect 127.0.0.1:993 -servername "$MAIL_HOSTNAME" -tls1_2 </dev/null 2>&1 | grep -q 'BEGIN CERTIFICATE'; }
 ADMIN_HOST=${ADMIN_HOSTNAME:-admin-mail.${DOMAIN}}
-# Panel harus menjawab (200 pada /healthz, atau 403 bila ADMIN_ALLOW membatasi dan klien lokal tidak termasuk)
-admin_panel() { [[ $(curl -ks -o /dev/null -w '%{http_code}' --max-time 10 --resolve "${ADMIN_HOST}:443:127.0.0.1" "https://${ADMIN_HOST}/healthz") =~ ^(200|403)$ ]]; }
+# Panel harus menjawab (200 pada /healthz, 403 bila ADMIN_ALLOW membatasi, 401 bila basic auth ADMIN_BASIC_HASH aktif)
+admin_panel() { [[ $(curl -ks -o /dev/null -w '%{http_code}' --max-time 10 --resolve "${ADMIN_HOST}:443:127.0.0.1" "https://${ADMIN_HOST}/healthz") =~ ^(200|401|403)$ ]]; }
 admin_noindex() { curl -ksI --max-time 10 --resolve "${ADMIN_HOST}:443:127.0.0.1" "https://${ADMIN_HOST}/" | grep -qi '^x-robots-tag:.*noindex'; }
 disk_ok() { [[ $(df --output=pcent "$ROOT_DIR" | tail -1 | tr -dc 0-9) -lt 85 ]]; }
 swap_on() { [[ $(awk '/SwapTotal/ {print $2}' /proc/meminfo) -gt 0 ]]; }

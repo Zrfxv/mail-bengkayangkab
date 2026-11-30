@@ -1,6 +1,8 @@
 """Server HTTP kecil (http.server, berutas) dengan sesi, CSRF, lockout, dan header keamanan."""
+import hashlib
 import hmac
 import ipaddress
+import json
 import mimetypes
 import os
 import secrets
@@ -13,6 +15,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 from . import auth, sha512crypt, validators, views
 from .audit import AuditLog
 from .config import Config
+from .fsutil import atomic_write
 from .dms_store import DmsStore, StoreError
 from .lastlogin import LastLogin
 from .usage import Usage
@@ -23,7 +26,7 @@ SEC_HEADERS = [
     ("Content-Security-Policy", CSP), ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
     ("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()"),
     ("Cross-Origin-Opener-Policy", "same-origin"), ("Cross-Origin-Resource-Policy", "same-origin"),
-    ("X-Frame-Options", "DENY"),
+    ("X-Frame-Options", "DENY"), ("X-Robots-Tag", "noindex, nofollow"),
 ]
 PAGE_SIZE = 25
 STATIC_FILES = {"style.css", "app.js", "theme.js", "logo.png", "favicon.ico"}
@@ -114,32 +117,75 @@ class Sessions:
 
 
 class Lockout:
-    """5 kegagalan, lalu kunci 30 detik yang berlipat dua tiap kegagalan berikutnya (maks 15 menit)."""
-    FREE = 5
+    """5 kegagalan bebas, lalu kunci 30 detik yang berlipat dua tiap kegagalan berikutnya (maks 15 menit).
 
-    def __init__(self, clock=time.monotonic):
+    Kunci dihitung dari string yang dikirim klien, bukan dari ada atau tidaknya akun, jadi nama yang tidak
+    ada diperlakukan sama persis dengan nama yang ada (tanpa enumerasi). Dengan path, keadaan disimpan di
+    berkas (kunci di-hash) agar tetap berlaku setelah kontainer dimulai ulang. Hitungan kegagalan
+    dilupakan setelah DECAY detik tanpa kegagalan baru."""
+    FREE = 5
+    DECAY = 24 * 3600
+    MAX_ENTRIES = 5000
+
+    def __init__(self, clock=time.time, path=None):
         self.clock = clock
+        self.path = path
         self._d = {}
         self._lock = threading.Lock()
+        if path:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    raw = json.load(f)
+                self._d = {k: tuple(v) for k, v in raw.items() if isinstance(v, list) and len(v) == 3}
+            except (OSError, ValueError, TypeError):
+                self._d = {}
+
+    def _k(self, key):
+        return hashlib.sha256(key.encode("utf-8", "replace")).hexdigest()[:32] if self.path else key
+
+    def _save(self):
+        if not self.path:
+            return
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            atomic_write(self.path, json.dumps({k: list(v) for k, v in self._d.items()}), 0o600)
+        except OSError:
+            pass
 
     def remaining(self, key):
         with self._lock:
-            rec = self._d.get(key)
+            rec = self._d.get(self._k(key))
             return max(0.0, rec[1] - self.clock()) if rec else 0.0
 
+    def count(self, key):
+        with self._lock:
+            rec = self._d.get(self._k(key))
+            return rec[0] if rec else 0
+
     def fail(self, key):
+        """Catat kegagalan. Kembalikan detik kunci yang baru berlaku (0 bila belum terkunci)."""
         with self._lock:
             now = self.clock()
-            if len(self._d) > 10000:
+            if len(self._d) > self.MAX_ENTRIES:
                 for k in [k for k, v in self._d.items() if v[1] < now and now - v[2] > 3600]:
                     del self._d[k]
-            n = self._d.get(key, (0, 0, 0))[0] + 1
-            until = now + min(900, 30 * 2 ** (n - self.FREE)) if n >= self.FREE else 0
-            self._d[key] = (n, until, now)
+                if len(self._d) > self.MAX_ENTRIES:  # tetap penuh: buang yang paling lama tidak aktif
+                    for k, _ in sorted(self._d.items(), key=lambda kv: kv[1][2])[:len(self._d) - self.MAX_ENTRIES // 2]:
+                        del self._d[k]
+            k = self._k(key)
+            n, _until, last = self._d.get(k, (0, 0, 0))
+            if now - last > self.DECAY:
+                n = 0
+            n += 1
+            wait = min(900, 30 * 2 ** (n - self.FREE)) if n >= self.FREE else 0
+            self._d[k] = (n, now + wait if wait else 0, now)
+            self._save()
+            return wait
 
     def success(self, key):
         with self._lock:
-            self._d.pop(key, None)
+            if self._d.pop(self._k(key), None) is not None:
+                self._save()
 
 
 ROUTES = {}  # (method, path) -> (func name, access)
@@ -156,14 +202,48 @@ class App:
     def __init__(self, cfg: Config):
         self.cfg = cfg
         self.store = DmsStore(cfg.dms_dir, cfg.data_dir, cfg.domain, cfg.default_quota_mb)
-        self.admins = auth.AdminStore(cfg.data_dir)
-        self.audit = AuditLog(cfg.data_dir)
+        self.admins = auth.AdminStore(cfg.data_dir, cfg.domain)
+        self.audit = AuditLog(cfg.data_dir, cfg.audit_retention_days)
+        self._prune_audit()
         self.usage = Usage(cfg.mail_dir, cfg.domain, background=True, report=cfg.usage_report)
         self.last = LastLogin(cfg.mail_log)
         self.sessions = Sessions(cfg.idle_timeout, cfg.absolute_timeout)
-        self.lock_user = Lockout()
-        self.lock_ip = Lockout()
+        self.lock_user = Lockout(path=os.path.join(cfg.data_dir, "lockout-user.json"))
+        self.lock_ip = Lockout(path=os.path.join(cfg.data_dir, "lockout-ip.json"))
+        self._alert_lock = threading.Lock()
+        self._alert_last = {}      # (ip, aksi) -> waktu catat terakhir, agar banjir percobaan tidak memenuhi audit
+        self._fail_window = (0, 0)  # (menit, jumlah baris login_gagal) per menit
         self.cookie = "__Host-sid" if cfg.secure_cookie else "sid"
+
+    # ---- pemeliharaan ----------------------------------------------
+    def _prune_audit(self):
+        try:
+            n = self.audit.prune()
+            if n:
+                self.audit.log("-", "", "-", "audit_pangkas", "%d entri > %d hari" % (n, self.cfg.audit_retention_days))
+        except OSError as ex:
+            sys.stderr.write("pemangkasan audit gagal: %s\n" % type(ex).__name__)
+
+    def maintenance_loop(self, interval=3600, stop=None):
+        """Pangkas audit sekali sehari (dicek tiap jam). Dijalankan di utas latar oleh serve()."""
+        last = time.time()
+        while not (stop and stop.is_set()):
+            time.sleep(interval) if stop is None else stop.wait(interval)
+            if time.time() - last >= 86400:
+                last = time.time()
+                self._prune_audit()
+
+    def alert(self, ip, action, who="-", target="", result="ok", every=60):
+        """Tulis peringatan ke audit paling sering sekali per `every` detik per (ip, aksi)."""
+        now = time.time()
+        with self._alert_lock:
+            if now - self._alert_last.get((ip, action), 0) < every:
+                return False
+            self._alert_last[(ip, action)] = now
+            if len(self._alert_last) > 5000:
+                self._alert_last = {k: v for k, v in self._alert_last.items() if now - v < every}
+        self.audit.log(who, "", ip, action, target, result)
+        return True
 
     # ---- inti ------------------------------------------------------
     def client_ip(self, peer, headers):
@@ -259,21 +339,41 @@ class App:
         ku, ki = "u:" + username, "i:" + req.ip
         generic = "Nama admin, kata sandi, atau kode 2FA salah."
         if self.lock_user.remaining(ku) > 0 or self.lock_ip.remaining(ki) > 0:
-            self.audit.log(username or "-", "", req.ip, "login_terkunci", "", "ditolak")
+            self.alert(req.ip, "login_terkunci", username or "-", "", "ditolak")
             return Response(429, views.login_page(ctx, "Terlalu banyak percobaan. Coba lagi beberapa saat lagi."))
-        res = self.admins.authenticate(username, password, req.f("code"))
+        before = self.lock_user.count(ku)
+        res = self.admins.authenticate(username, password, req.f("code"), req.f("token"))
         if res is None:
-            self.lock_user.fail(ku)
-            self.lock_ip.fail(ki)
-            self.audit.log(username or "-", "", req.ip, "login", "", "gagal")
+            wait = max(self.lock_user.fail(ku), self.lock_ip.fail(ki))
+            self.log_failed_login(req, username)
+            if wait:
+                self.audit.log(username or "-", "", req.ip, "lockout_mulai", "%ds" % wait, "terkunci")
             return Response(401, views.login_page(ctx, generic))
         self.lock_user.success(ku)
         self.lock_ip.success(ki)
         self.sessions.destroy(sess.sid)  # rotasi sesi
         state, role = res
         new = self.sessions.create(username, role, enroll=(state == "enroll"))
-        self.audit.log(username, role, req.ip, "login", "", "ok" if state == "ok" else "perlu_2fa")
+        self.audit.log(username, role, req.ip, "login", "", {"ok": "ok", "enroll": "perlu_2fa", "recovery": "kode_pemulihan"}[state])
+        if before >= 3:
+            self.audit.log(username, role, req.ip, "login_ok_setelah_gagal", "%d gagal sebelumnya" % before, "waspada")
+        if state == "recovery":
+            new.flash.append(("err", "Anda masuk dengan kode pemulihan (sisa %d). Buat ulang kode di menu Kode pemulihan 2FA bila perlu."
+                              % self.admins.recovery_left(username), None))
         return redirect("/enroll" if state == "enroll" else "/", [("Set-Cookie", self.cookie_header(new.sid))])
+
+    def log_failed_login(self, req, username):
+        """Baris audit login_gagal (dicocokkan fail2ban) plus baris ke stderr kontainer. Dibatasi per menit."""
+        minute = int(time.time() // 60)
+        with self._alert_lock:
+            m, n = self._fail_window
+            n = n + 1 if m == minute else 1
+            self._fail_window = (minute, n)
+        sys.stderr.write("ADMIN_LOGIN_FAILED ip=%s\n" % req.ip)
+        if n <= 120:
+            self.audit.log(username or "-", "", req.ip, "login_gagal", "", "gagal")
+        elif n == 121:
+            self.audit.log("-", "", req.ip, "login_gagal_banjir", ">120 per menit, baris berikutnya dilewati", "waspada")
 
     @route("POST", "/logout", "any")
     def logout(self, req, sess, ctx):
@@ -292,12 +392,33 @@ class App:
     def enroll_post(self, req, sess, ctx):
         if not sess.enroll:
             return redirect("/")
-        if self.admins.confirm_enroll(sess.user, req.f("code")):
+        codes = self.admins.confirm_enroll(sess.user, req.f("code"))
+        if codes:
             sess.enroll = False
             self.log(sess, req, "enroll_2fa")
-            return self.back(sess, req, "ok", "2FA aktif. Gunakan kode dari aplikasi pada login berikutnya.", to="/")
+            return Response(200, views.recovery_page(ctx, codes, first=True))
         self.log(sess, req, "enroll_2fa", "", "gagal")
         return self.back(sess, req, "err", "Kode salah.", to="/enroll")
+
+    @route("GET", "/recovery", "any")
+    def recovery_get(self, req, sess, ctx):
+        return Response(200, views.recovery_manage_page(ctx, self.admins.recovery_left(sess.user)))
+
+    @route("POST", "/recovery", "any")
+    def recovery_post(self, req, sess, ctx):
+        ku = "u:" + sess.user
+        if self.lock_user.remaining(ku) > 0:
+            return self.back(sess, req, "err", "Terlalu banyak percobaan. Coba lagi beberapa saat lagi.", to="/recovery")
+        if not self.admins.verify_password(sess.user, req.f("password")[:256]):
+            self.lock_user.fail(ku)
+            self.log(sess, req, "buat_ulang_kode_pemulihan", "", "gagal")
+            return self.back(sess, req, "err", "Kata sandi salah.", to="/recovery")
+        try:
+            codes = self.admins.regenerate_recovery(sess.user)
+        except ValueError as ex:
+            return self.back(sess, req, "err", str(ex), to="/recovery")
+        self.log(sess, req, "buat_ulang_kode_pemulihan")
+        return Response(200, views.recovery_page(ctx, codes))
 
     # ---- ringkasan dan akun ---------------------------------------
     def rows(self):
@@ -429,7 +550,7 @@ class App:
         if req.f("generate"):
             return auth.generate_password(16), True
         pw = req.f("password")
-        err = auth.check_password(pw, username)
+        err = auth.check_password(pw, username, self.cfg.domain)
         if err:
             raise StoreError(err)
         return pw, False
@@ -550,23 +671,40 @@ class App:
         try:
             pw, show = self.pick_password(req, name)
             self.admins.create(name, pw, req.f("role"))
+            token = self.admins.create_enroll_token(name, self.cfg.enroll_ttl)
         except (StoreError, ValueError) as ex:
             self.log(sess, req, "tambah_admin", name[:32], "gagal")
             return self.back(sess, req, "err", str(ex), to="/admins/new")
         self.log(sess, req, "tambah_admin", "%s (%s)" % (name, req.f("role")))
-        return self.back(sess, req, "ok", "Admin %s dibuat. Saat login pertama ia wajib mendaftarkan 2FA." % name,
-                         pw if show else None, "/admins")
+        self.log(sess, req, "buat_token_2fa", name)
+        if show:
+            sess.flash.append(("ok", "Kata sandi awal admin %s:" % name, pw))
+        return self.back(sess, req, "ok", "Admin %s dibuat. Token pendaftaran 2FA (berlaku %d jam, sekali pakai) diberikan ke admin bersama kata sandi:"
+                         % (name, self.cfg.enroll_ttl // 3600), token, "/admins")
+
+    @route("POST", "/admins/enroll-token", "super")
+    def admins_enroll_token(self, req, sess, ctx):
+        name = req.f("name").strip().lower()
+        try:
+            token = self.admins.create_enroll_token(name, self.cfg.enroll_ttl)
+        except ValueError as ex:
+            return self.back(sess, req, "err", str(ex), to="/admins")
+        self.log(sess, req, "buat_token_2fa", name)
+        return self.back(sess, req, "ok", "Token pendaftaran 2FA %s (berlaku %d jam, sekali pakai):" % (name, self.cfg.enroll_ttl // 3600),
+                         token, "/admins")
 
     @route("POST", "/admins/reset-totp", "super")
     def admins_reset(self, req, sess, ctx):
         name = req.f("name").strip().lower()
         try:
             self.admins.reset_totp(name)
+            token = self.admins.create_enroll_token(name, self.cfg.enroll_ttl)
         except ValueError as ex:
             return self.back(sess, req, "err", str(ex), to="/admins")
         self.sessions.destroy_user(name)
         self.log(sess, req, "reset_2fa", name)
-        return self.back(sess, req, "ok", "2FA %s direset." % name, to="/admins")
+        return self.back(sess, req, "ok", "2FA %s direset. Token pendaftaran baru (berlaku %d jam, sekali pakai):" % (name, self.cfg.enroll_ttl // 3600),
+                         token, "/admins")
 
     @route("GET", "/password", "any")
     def mypassword_get(self, req, sess, ctx):
@@ -651,4 +789,5 @@ def serve(cfg: Config):
     app = App(cfg)
     srv = ThreadingHTTPServer((cfg.bind, cfg.port), make_handler(app))
     srv.daemon_threads = True
+    threading.Thread(target=app.maintenance_loop, daemon=True, name="audit-prune").start()
     return srv

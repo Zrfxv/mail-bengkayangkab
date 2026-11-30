@@ -128,3 +128,8 @@ progress.bar.crit::-moz-progress-bar { background: var(--crit); }
   .container { padding: 0 12px; }
   .menu { right: auto; left: 0; }
 }
+
+/* kode pemulihan 2FA dan tombol berdampingan di tabel admin */
+.codes { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem .8rem; }
+.codes li { margin: 0; }
+.tbl td.act form { display: inline-block; margin-left: .3rem; }

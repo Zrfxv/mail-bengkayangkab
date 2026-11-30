@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import struct
 import threading
@@ -17,15 +18,38 @@ SCRYPT_N = 2 ** 15
 SCRYPT_R = 8
 SCRYPT_P = 1
 COMMON = {
-    "password", "password1", "password123", "passw0rd", "qwerty123", "123456789012",
-    "admin123", "administrator", "bengkayang", "bengkayang123", "bengkayangkab", "welcome123",
-    "letmein", "iloveyou", "kabupaten", "kabupatenbengkayang",
+    "password", "passw0rd", "qwerty", "qwertyuiop", "asdfgh", "zxcvbn", "1q2w3e", "zaq12wsx", "abc123",
+    "admin", "administrator", "letmein", "welcome", "iloveyou", "changeme", "rahasia", "katasandi",
+    "bengkayang", "kabupaten", "pemkab", "pemda", "indonesia", "merdeka", "kalbar", "kalimantan",
+    "123456", "654321", "111111", "000000",
 }
+LEET = str.maketrans({"0": "o", "1": "l", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s", "!": "i"})
 ISSUER = "Email Bengkayang"
+ENROLL_TTL = 24 * 3600          # masa berlaku token pendaftaran 2FA
+RECOVERY_COUNT = 10
+TOKEN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 
 # ---- kata sandi -----------------------------------------------------
-def check_password(pw, username=""):
+def _trivial(pw):
+    """True bila kata sandi hanya pengulangan atau deret sederhana."""
+    if re.search(r"(.)\1{3,}", pw):                      # aaaa
+        return True
+    if len(set(pw.lower())) < 6:                         # terlalu sedikit karakter berbeda
+        return True
+    for n in range(2, len(pw) // 2 + 1):                  # abab..., abcabc..., unit berulang
+        unit = pw[:n]
+        if (unit * (len(pw) // n + 1))[:len(pw)] == pw:
+            return True
+    run = 1
+    for x, y in zip(pw.lower(), pw.lower()[1:]):          # 12345, abcde, 54321
+        run = run + 1 if abs(ord(y) - ord(x)) == 1 and (x.isalnum() and y.isalnum()) else 1
+        if run >= 5:
+            return True
+    return False
+
+
+def check_password(pw, username="", domain=""):
     """Kembalikan pesan kesalahan (Indonesia) atau None bila lolos."""
     if len(pw) < 12:
         return "Kata sandi minimal 12 karakter."
@@ -39,9 +63,18 @@ def check_password(pw, username=""):
         return "Gunakan minimal 3 dari 4 jenis: huruf kecil, huruf besar, angka, simbol."
     low = pw.lower()
     name = username.split("@")[0].lower()
+    if name and (low == username.lower() or low == name):
+        return "Kata sandi tidak boleh sama dengan nama pengguna."
     if len(name) >= 3 and name in low:
         return "Kata sandi tidak boleh memuat nama pengguna."
-    if any(w in low for w in COMMON):
+    dom = (domain or "").strip().lower()
+    if dom and (dom in low or (len(dom.split(".")[0]) >= 4 and dom.split(".")[0] in low)):
+        return "Kata sandi tidak boleh memuat nama domain."
+    if _trivial(pw):
+        return "Kata sandi terlalu sederhana (karakter berulang atau berurutan)."
+    plain = re.sub(r"[^a-z0-9]", "", low)
+    leet = re.sub(r"[^a-z0-9]", "", low.translate(LEET))
+    if any(w in plain or w in leet for w in COMMON):
         return "Kata sandi terlalu umum."
     return None
 
@@ -116,9 +149,31 @@ def otpauth_uri(username, secret):
         quote(ISSUER), quote(username), secret, quote(ISSUER))
 
 
+# ---- token pendaftaran dan kode pemulihan ---------------------------
+def _rand_groups(n_groups, size):
+    return "-".join("".join(secrets.choice(TOKEN_ALPHABET) for _ in range(size)) for _ in range(n_groups))
+
+
+def _norm_code(text):
+    return re.sub(r"[^A-Z0-9]", "", (text or "").upper())
+
+
+def _digest(text):
+    return hashlib.sha256(_norm_code(text).encode()).hexdigest()
+
+
+def new_enroll_token():
+    return _rand_groups(5, 4)        # 20 karakter, sekitar 100 bit
+
+
+def new_recovery_codes(n=RECOVERY_COUNT):
+    return [_rand_groups(2, 5) for _ in range(n)]   # 10 karakter, sekitar 50 bit
+
+
 # ---- penyimpanan admin ----------------------------------------------
 class AdminStore:
-    def __init__(self, data_dir):
+    def __init__(self, data_dir, domain=""):
+        self.domain = domain
         self.path = os.path.join(data_dir, "admins.json")
         self.data_dir = data_dir
         self._lock = threading.RLock()
@@ -149,7 +204,7 @@ class AdminStore:
             raise ValueError("Nama admin 3-32 karakter: huruf kecil, angka, titik, garis bawah, strip.")
         if role not in ROLES:
             raise ValueError("Peran tidak dikenal.")
-        err = check_password(password, name)
+        err = check_password(password, name, self.domain)
         if err:
             raise ValueError(err)
         with self._lock:
@@ -160,8 +215,11 @@ class AdminStore:
                        "enrolled": False, "last_step": 0, "created": int(time.time())}
             self._save(d)
 
-    def authenticate(self, name, password, code):
-        """Kembalikan ("ok"|"enroll", role) atau None. Pesan galat sengaja tidak dibedakan."""
+    def authenticate(self, name, password, code, token=""):
+        """Kembalikan ("ok"|"recovery"|"enroll", role) atau None. Pesan galat sengaja tidak dibedakan.
+
+        Admin yang belum mendaftarkan 2FA hanya mendapat ("enroll", role) bila kata sandi benar DAN token
+        pendaftaran sekali pakai valid dan belum kedaluwarsa. Kata sandi saja tidak pernah cukup."""
         with self._lock:
             rec = self._load().get(name)
         if rec is None:
@@ -172,32 +230,90 @@ class AdminStore:
         if not verify_admin_password(password, rec["pw"]):
             return None
         if not rec.get("enrolled"):
-            return ("enroll", rec["role"])
+            return self._consume_token(name, token)
         with self._lock:
             d = self._load()
             rec = d.get(name)
             if rec is None:
                 return None
             step = verify_totp(rec["totp"], code, rec.get("last_step", 0))
-            if step is None:
+            if step is not None:
+                rec["last_step"] = step
+                self._save(d)
+                return ("ok", rec["role"])
+            digest = _digest(code)
+            if len(_norm_code(code)) == 10 and digest in rec.get("recovery", []):
+                rec["recovery"].remove(digest)
+                self._save(d)
+                return ("recovery", rec["role"])
+            return None
+
+    def _consume_token(self, name, token):
+        with self._lock:
+            d = self._load()
+            rec = d.get(name)
+            t = rec.get("enroll_token") if rec else None
+            if not t or not token:
                 return None
-            rec["last_step"] = step
+            ok = hmac.compare_digest(t["hash"], _digest(token))
+            expired = time.time() > t["exp"]
+            if not ok or expired:
+                return None
+            rec.pop("enroll_token", None)            # sekali pakai
+            rec["totp"] = new_totp_secret()          # rahasia baru, tidak pernah terlihat sebelum token valid
+            rec["last_step"] = 0
             self._save(d)
-            return ("ok", rec["role"])
+            return ("enroll", rec["role"])
+
+    def create_enroll_token(self, name, ttl=ENROLL_TTL):
+        """Buat token pendaftaran 2FA sekali pakai untuk admin yang belum terdaftar. Hanya hash yang disimpan."""
+        with self._lock:
+            d = self._load()
+            rec = d.get(name)
+            if rec is None:
+                raise ValueError("Admin tidak ditemukan.")
+            if rec.get("enrolled"):
+                raise ValueError("2FA admin ini sudah aktif. Reset 2FA dahulu bila perlu mendaftar ulang.")
+            token = new_enroll_token()
+            rec["enroll_token"] = {"hash": _digest(token), "exp": int(time.time() + ttl)}
+            self._save(d)
+            return token
 
     def confirm_enroll(self, name, code):
+        """Kembalikan daftar kode pemulihan (tampil sekali) bila kode benar, atau None."""
         with self._lock:
             d = self._load()
             rec = d.get(name)
-            if rec is None:
-                return False
+            if rec is None or rec.get("enrolled"):
+                return None
             step = verify_totp(rec["totp"], code, rec.get("last_step", 0))
             if step is None:
-                return False
+                return None
             rec["enrolled"] = True
             rec["last_step"] = step
+            codes = new_recovery_codes()
+            rec["recovery"] = [_digest(c) for c in codes]
             self._save(d)
-            return True
+            return codes
+
+    def verify_password(self, name, password):
+        rec = self.get(name)
+        return bool(rec) and verify_admin_password(password, rec["pw"])
+
+    def regenerate_recovery(self, name):
+        with self._lock:
+            d = self._load()
+            rec = d.get(name)
+            if rec is None or not rec.get("enrolled"):
+                raise ValueError("2FA belum aktif.")
+            codes = new_recovery_codes()
+            rec["recovery"] = [_digest(c) for c in codes]
+            self._save(d)
+            return codes
+
+    def recovery_left(self, name):
+        rec = self.get(name) or {}
+        return len(rec.get("recovery", []))
 
     def change_password(self, name, old, new):
         with self._lock:
@@ -205,10 +321,13 @@ class AdminStore:
             rec = d.get(name)
             if rec is None or not verify_admin_password(old, rec["pw"]):
                 raise ValueError("Kata sandi lama salah.")
-            err = check_password(new, name)
+            err = check_password(new, name, self.domain)
             if err:
                 raise ValueError(err)
+            if verify_admin_password(new, rec["pw"]):
+                raise ValueError("Kata sandi baru harus berbeda dari yang lama.")
             rec["pw"] = hash_admin_password(new)
+            rec["pw_changed"] = int(time.time())
             self._save(d)
 
     def reset_totp(self, name):
@@ -216,5 +335,6 @@ class AdminStore:
             d = self._load()
             if name not in d:
                 raise ValueError("Admin tidak ditemukan.")
-            d[name].update({"totp": new_totp_secret(), "enrolled": False, "last_step": 0})
+            d[name].update({"totp": new_totp_secret(), "enrolled": False, "last_step": 0, "recovery": []})
+            d[name].pop("enroll_token", None)
             self._save(d)

@@ -4,6 +4,15 @@ import os
 from dataclasses import dataclass, field
 
 
+def _num(env, key, default, lo, hi):
+    """Bilangan bulat dari lingkungan; nilai kosong, bukan angka, atau di luar batas memakai nilai bawaan."""
+    try:
+        v = int(str(env.get(key, "")).strip())
+    except ValueError:
+        return default
+    return v if lo <= v <= hi else default
+
+
 @dataclass
 class Config:
     dms_dir: str = "/dms"
@@ -16,8 +25,10 @@ class Config:
     port: int = 8080
     trusted_proxy: str = "172.28.0.0/24"
     mail_log: str = "/var/log/mail/mail.log"
-    idle_timeout: int = 900        # 15 menit
-    absolute_timeout: int = 28800  # 8 jam
+    idle_timeout: int = 1200       # 20 menit diam
+    absolute_timeout: int = 28800  # 8 jam sejak login
+    enroll_ttl: int = 86400        # masa berlaku token pendaftaran 2FA (24 jam)
+    audit_retention_days: int = 365  # 0 = tidak pernah dipangkas
     max_body: int = 16384
     quota_min_mb: int = 10
     quota_max_mb: int = 102400
@@ -41,4 +52,8 @@ class Config:
         c.port = int(env.get("PORT", c.port))
         c.trusted_proxy = env.get("TRUSTED_PROXY", c.trusted_proxy)
         c.mail_log = env.get("ADMIN_MAIL_LOG", c.mail_log)
+        c.idle_timeout = _num(env, "ADMIN_SESSION_IDLE_MIN", c.idle_timeout // 60, 1, 24 * 60) * 60
+        c.absolute_timeout = _num(env, "ADMIN_SESSION_MAX_HOURS", c.absolute_timeout // 3600, 1, 72) * 3600
+        c.enroll_ttl = _num(env, "ADMIN_ENROLL_TOKEN_HOURS", c.enroll_ttl // 3600, 1, 168) * 3600
+        c.audit_retention_days = _num(env, "AUDIT_RETENTION_DAYS", c.audit_retention_days, 0, 36500)
         return c

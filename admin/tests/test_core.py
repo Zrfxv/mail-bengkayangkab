@@ -12,6 +12,7 @@ from app import auth, sha512crypt, validators  # noqa: E402
 from app.audit import AuditLog  # noqa: E402
 from app.dms_store import DmsStore, StoreError, LOCKED_HASH  # noqa: E402
 from app.usage import Usage, read_maildirsize, read_report, report_status  # noqa: E402
+from app.config import Config  # noqa: E402
 from app.web import Lockout, Sessions  # noqa: E402
 
 try:
@@ -20,6 +21,11 @@ except ImportError:  # Python 3.13+
     _crypt = None
 
 DOM = "bengkayangkab.go.id"
+
+
+def rd(path):
+    with open(path) as f:
+        return f.read()
 auth.SCRYPT_N = 2 ** 10  # cepat untuk tes; produksi 2**15
 
 
@@ -219,7 +225,9 @@ class AdminStoreTest(TmpCase):
         self.assertEqual(oct(os.stat(a.path).st_mode & 0o777), "0o600")
         self.assertIsNone(a.authenticate("budi", "salah", ""))
         self.assertIsNone(a.authenticate("tidakada", "Kuda-Biru-Lari-77", ""))
-        self.assertEqual(a.authenticate("budi", "Kuda-Biru-Lari-77", ""), ("enroll", "superadmin"))
+        self.assertIsNone(a.authenticate("budi", "Kuda-Biru-Lari-77", ""))   # tanpa token tidak ada pendaftaran
+        token = a.create_enroll_token("budi")
+        self.assertEqual(a.authenticate("budi", "Kuda-Biru-Lari-77", "", token), ("enroll", "superadmin"))
         secret = a.get("budi")["totp"]
         self.assertFalse(a.confirm_enroll("budi", "000000"))
         code = auth.totp_now(secret)
@@ -227,7 +235,7 @@ class AdminStoreTest(TmpCase):
         self.assertIsNone(a.authenticate("budi", "Kuda-Biru-Lari-77", code))   # replay
         self.assertIsNone(a.authenticate("budi", "Kuda-Biru-Lari-77", ""))
         a.reset_totp("budi")
-        self.assertEqual(a.authenticate("budi", "Kuda-Biru-Lari-77", ""), ("enroll", "superadmin"))
+        self.assertIsNone(a.authenticate("budi", "Kuda-Biru-Lari-77", ""))
 
     def test_create_rejects_weak_and_bad(self):
         a = auth.AdminStore(self.data)
@@ -244,7 +252,10 @@ class AdminStoreTest(TmpCase):
         with self.assertRaises(ValueError):
             a.change_password("budi", "salah", "Kuda-Biru-Lari-88")
         a.change_password("budi", "Kuda-Biru-Lari-77", "Kuda-Biru-Lari-88")
-        self.assertIsNotNone(a.authenticate("budi", "Kuda-Biru-Lari-88", ""))
+        self.assertTrue(a.verify_password("budi", "Kuda-Biru-Lari-88"))
+        self.assertFalse(a.verify_password("budi", "Kuda-Biru-Lari-77"))
+        with self.assertRaises(ValueError):   # sama dengan yang lama
+            a.change_password("budi", "Kuda-Biru-Lari-88", "Kuda-Biru-Lari-88")
 
     def test_scrypt_params_stored(self):
         h = auth.hash_admin_password("Kuda-Biru-Lari-77")
@@ -418,6 +429,189 @@ class AuditTest(TmpCase):
         self.assertEqual(oct(os.stat(a.path).st_mode & 0o777), "0o600")
         t = a.tail()
         self.assertEqual([x["action"] for x in t], ["reset_password", "login"])
+
+
+class HardeningPolicyTest(unittest.TestCase):
+    def test_new_rules(self):
+        self.assertIn("nama pengguna", auth.check_password("Budi.santoso-9!", "budi.santoso@x"))
+        self.assertIn("domain", auth.check_password("Zebra-Mawar-91-bengkayangkab", "x", DOM))
+        self.assertIn("domain", auth.check_password("Zebra-Mawar-91-bengkayangkab.go.id", "x", DOM))
+        for weak in ("Aaaaaa-Bbbbbb-1111", "Abcd1234Abcd1234", "Ab1!Ab1!Ab1!Ab1!", "Qwerty-Kuat-12345", "Xk-Abcde-9-Mn-Zq"):
+            self.assertIn("sederhana", auth.check_password(weak) or "", weak)
+        self.assertIsNotNone(auth.check_password("P@ssw0rd-Kuat-91x"))   # leetspeak
+        self.assertIsNone(auth.check_password("Kuda-Biru-Lari-77", "budi", DOM))
+
+    def test_admin_create_uses_domain(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        with self.assertRaises(ValueError):
+            auth.AdminStore(d, DOM).create("budi", "Zebra-Mawar-91-bengkayangkab")
+
+
+class EnrollTokenTest(TmpCase):
+    PW = "Kuda-Biru-Lari-77"
+
+    def store(self):
+        a = auth.AdminStore(self.data)
+        a.create("budi", self.PW, "superadmin")
+        return a
+
+    def test_password_alone_never_reveals_secret(self):
+        a = self.store()
+        before = a.get("budi")["totp"]
+        self.assertIsNone(a.authenticate("budi", self.PW, ""))
+        self.assertIsNone(a.authenticate("budi", self.PW, "", "SALAH-SALAH-SALAH-SALAH-SALAH"))
+        self.assertEqual(a.get("budi")["totp"], before)
+
+    def test_token_single_use_hashed_and_expires(self):
+        a = self.store()
+        t = a.create_enroll_token("budi")
+        self.assertNotIn(t, rd(a.path))                       # hanya hash yang disimpan
+        self.assertNotIn(t.replace("-", ""), rd(a.path))
+        self.assertIsNone(a.authenticate("budi", "salah-salah-1A!", "", t))   # kata sandi salah
+        self.assertEqual(a.authenticate("budi", self.PW, "", t.lower().replace("-", " ")), ("enroll", "superadmin"))
+        self.assertIsNone(a.authenticate("budi", self.PW, "", t))     # sudah terpakai
+        t2 = a.create_enroll_token("budi", ttl=-5)
+        self.assertIsNone(a.authenticate("budi", self.PW, "", t2))    # kedaluwarsa
+        with self.assertRaises(ValueError):
+            a.create_enroll_token("tidakada")
+
+    def test_secret_rotates_when_token_used(self):
+        a = self.store()
+        old = a.get("budi")["totp"]
+        a.authenticate("budi", self.PW, "", a.create_enroll_token("budi"))
+        self.assertNotEqual(a.get("budi")["totp"], old)
+
+    def test_no_token_for_enrolled(self):
+        a = self.store()
+        a.authenticate("budi", self.PW, "", a.create_enroll_token("budi"))
+        a.confirm_enroll("budi", auth.totp_now(a.get("budi")["totp"]))
+        with self.assertRaises(ValueError):
+            a.create_enroll_token("budi")
+
+    def enrolled(self):
+        a = self.store()
+        a.authenticate("budi", self.PW, "", a.create_enroll_token("budi"))
+        codes = a.confirm_enroll("budi", auth.totp_now(a.get("budi")["totp"]))
+        return a, codes
+
+    def test_recovery_codes(self):
+        a, codes = self.enrolled()
+        self.assertEqual(len(codes), 10)
+        raw = rd(a.path)
+        for c in codes:
+            self.assertNotIn(c, raw)                                  # di-hash
+        self.assertEqual(a.authenticate("budi", self.PW, codes[0]), ("recovery", "superadmin"))
+        self.assertIsNone(a.authenticate("budi", self.PW, codes[0]))  # sekali pakai
+        self.assertEqual(a.recovery_left("budi"), 9)
+        self.assertIsNone(a.authenticate("budi", "salah-salah-1A!", codes[1]))
+        new = a.regenerate_recovery("budi")
+        self.assertIsNone(a.authenticate("budi", self.PW, codes[1]))  # kode lama tidak berlaku
+        self.assertEqual(a.authenticate("budi", self.PW, new[0].lower()), ("recovery", "superadmin"))
+        a.reset_totp("budi")
+        self.assertEqual(a.recovery_left("budi"), 0)
+
+
+class PersistentLockoutTest(TmpCase):
+    def test_backoff_persists_and_decays(self):
+        path = os.path.join(self.data, "lk.json")
+        now = [1000.0]
+        lk = Lockout(lambda: now[0], path)
+        for _ in range(4):
+            self.assertEqual(lk.fail("u:budi"), 0)
+        self.assertEqual(lk.fail("u:budi"), 30)
+        self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o600")
+        self.assertNotIn("budi", rd(path))                   # kunci di-hash
+        lk2 = Lockout(lambda: now[0], path)                           # mulai ulang kontainer
+        self.assertEqual(lk2.remaining("u:budi"), 30)
+        now[0] += 31
+        self.assertEqual(lk2.fail("u:budi"), 60)
+        now[0] += 61
+        self.assertEqual(lk2.fail("u:budi"), 120)
+        now[0] += Lockout.DECAY + 1                                   # lama tidak gagal: hitungan dilupakan
+        self.assertEqual(lk2.fail("u:budi"), 0)
+        lk2.success("u:budi")
+        self.assertEqual(Lockout(lambda: now[0], path).count("u:budi"), 0)
+
+    def test_cap_and_max_wait(self):
+        now = [0.0]
+        lk = Lockout(lambda: now[0], os.path.join(self.data, "lk.json"))
+        lk.MAX_ENTRIES = 10
+        for i in range(30):
+            lk.fail("k%d" % i)
+        self.assertLessEqual(len(lk._d), 11)
+        for _ in range(40):
+            w = lk.fail("x")
+        self.assertEqual(w, 900)
+
+
+class AuditPruneTest(TmpCase):
+    def put(self, a, path, days_ago, action):
+        ts = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - days_ago * 86400))
+        with open(path, "a") as f:
+            f.write('{"ts": "%s", "admin": "x", "role": "", "ip": "1.2.3.4", "action": "%s", "target": "", "result": "ok"}\n' % (ts, action))
+
+    def test_prune_old_entries_and_rotated_files(self):
+        a = AuditLog(self.data, retention_days=365)
+        self.put(a, a.path, 400, "lama")
+        self.put(a, a.path, 364, "baru")
+        self.put(a, a.path + ".1", 500, "lama1")
+        self.put(a, a.path + ".2", 10, "baru2")
+        with open(a.path, "a") as f:
+            f.write("baris rusak\n")
+        self.assertEqual(a.prune(), 2)
+        acts = [x["action"] for x in a.tail()]
+        self.assertEqual(acts, ["baru"])
+        self.assertIn("baris rusak", rd(a.path))              # baris tak terbaca tidak dibuang
+        self.assertFalse(os.path.exists(a.path + ".1"))                # berkas rotasi kosong dihapus
+        self.assertTrue(os.path.exists(a.path + ".2"))
+        self.assertEqual(oct(os.stat(a.path).st_mode & 0o777), "0o600")
+        self.assertEqual(a.prune(), 0)                                 # idempoten
+        self.assertEqual([f for f in os.listdir(self.data) if f.startswith(".tmp-")], [])
+
+    def test_retention_zero_disables_and_custom_days(self):
+        a = AuditLog(self.data, retention_days=0)
+        self.put(a, a.path, 4000, "kuno")
+        self.assertEqual(a.prune(), 0)
+        a.retention_days = 30
+        self.put(a, a.path, 31, "lewat")
+        self.assertEqual(a.prune(), 2)
+
+    def test_concurrent_writes_survive_prune(self):
+        a = AuditLog(self.data, retention_days=365)
+        self.put(a, a.path, 400, "lama")
+        stop = threading.Event()
+        written = []
+
+        def writer():
+            i = 0
+            while not stop.is_set():
+                a.log("w", "", "1.1.1.1", "tulis", str(i))
+                written.append(i)
+                i += 1
+        t = threading.Thread(target=writer)
+        t.start()
+        for _ in range(20):
+            a.prune()
+        stop.set()
+        t.join()
+        a.prune()
+        lines = [x for x in rd(a.path).splitlines() if x]
+        self.assertEqual(len(lines), len(written))
+
+    def test_default_retention_and_env(self):
+        self.assertEqual(Config().audit_retention_days, 365)
+        self.assertEqual(Config.from_env({}).audit_retention_days, 365)
+        self.assertEqual(Config.from_env({"AUDIT_RETENTION_DAYS": "90"}).audit_retention_days, 90)
+        self.assertEqual(Config.from_env({"AUDIT_RETENTION_DAYS": "abc"}).audit_retention_days, 365)
+        self.assertEqual(Config.from_env({"AUDIT_RETENTION_DAYS": "-4"}).audit_retention_days, 365)
+
+    def test_session_env(self):
+        c = Config.from_env({})
+        self.assertEqual((c.idle_timeout, c.absolute_timeout), (20 * 60, 8 * 3600))
+        c = Config.from_env({"ADMIN_SESSION_IDLE_MIN": "5", "ADMIN_SESSION_MAX_HOURS": "2", "ADMIN_ENROLL_TOKEN_HOURS": "1"})
+        self.assertEqual((c.idle_timeout, c.absolute_timeout, c.enroll_ttl), (300, 7200, 3600))
+        self.assertEqual(Config.from_env({"ADMIN_SESSION_IDLE_MIN": "0"}).idle_timeout, 1200)
 
 
 if __name__ == "__main__":

@@ -55,7 +55,7 @@ def page(title, body, ctx, active="", actions="", center=False):
         links = "".join(
             '<a href="%s"%s>%s</a>' % (p, ' class="on"' if p == active else "", t)
             for p, t, need in NAV if need == "any" or ctx["role"] == "superadmin")
-        menu = '<a href="/password">Kata sandi saya</a>'
+        menu = '<a href="/password">Kata sandi saya</a><a href="/recovery">Kode pemulihan 2FA</a>'
         if ctx["role"] == "superadmin":
             menu += '<a href="/admins">Kelola admin</a>'
         menu += '<form method="post" action="/logout">%s<button type="submit">Keluar</button></form>' % csrf_field(ctx)
@@ -64,11 +64,12 @@ def page(title, body, ctx, active="", actions="", center=False):
     else:
         nav = '<span class="grow"></span>' + THEME_BTN
     flash = ""
-    for kind, text, secret in ctx.get("flash", []):
+    for i, (kind, text, secret) in enumerate(ctx.get("flash", [])):
         sec = ""
         if secret:
-            sec = (' <code id="gp" class="secret">%s</code> <button type="button" class="btn small" data-copy="gp">Salin</button>'
-                   ' <span class="muted">Tampil sekali saja, catat sekarang.</span>') % e(secret)
+            gid = "gp" if i == 0 else "gp%d" % i
+            sec = (' <code id="%s" class="secret">%s</code> <button type="button" class="btn small" data-copy="%s">Salin</button>'
+                   ' <span class="muted">Tampil sekali saja, catat sekarang.</span>') % (gid, e(secret), gid)
         flash += '<div class="flash %s" role="status">%s%s</div>' % (e(kind), e(text), sec)
     if ctx.get("warn"):
         flash += '<div class="flash err" role="alert">%s</div>' % e(ctx["warn"])
@@ -91,8 +92,10 @@ def login_page(ctx, error="", need_code=True):
     body = ('%s<form method="post" action="/login" class="card narrow" autocomplete="off">%s'
             '<label>Nama admin<input name="username" required maxlength="64" autocapitalize="none" autofocus></label>'
             '<label>Kata sandi<input name="password" type="password" required maxlength="256" autocomplete="current-password"></label>'
-            '<label>Kode 2FA (6 digit)<input name="code" inputmode="numeric" pattern="[0-9 ]*" maxlength="8" autocomplete="one-time-code"></label>'
-            '<p class="muted">Pertama kali masuk? Kosongkan kode 2FA, Anda akan diminta mendaftarkan aplikasi autentikator.</p>'
+            '<label>Kode 2FA (6 digit) atau kode pemulihan<input name="code" maxlength="16" autocomplete="one-time-code"></label>'
+            '<details class="detail"><summary>Pertama kali masuk?</summary>'
+            '<label>Token pendaftaran 2FA<input name="token" maxlength="40" autocomplete="off" autocapitalize="characters"></label>'
+            '<p class="muted">Token diberikan superadmin (berlaku 24 jam, sekali pakai). Tanpa token, pendaftaran 2FA tidak dapat dimulai.</p></details>'
             '<button class="btn" type="submit">Masuk</button></form>') % (err, csrf_field(ctx))
     return page("Masuk", body, ctx, center=True)
 
@@ -105,6 +108,24 @@ def enroll_page(ctx, secret, uri):
             'maxlength="8" required autofocus autocomplete="one-time-code"></label>'
             '<button class="btn" type="submit">Konfirmasi</button></form></div>') % (e(secret), e(uri), csrf_field(ctx))
     return page("Daftarkan 2FA", body, ctx, center=True)
+
+
+def recovery_page(ctx, codes, first=False):
+    items = "".join("<li><code class=\"secret\">%s</code></li>" % e(c) for c in codes)
+    lead = "2FA aktif. " if first else ""
+    body = ('<div class="card narrow"><p>%sSimpan kode pemulihan ini di tempat aman (mis. dicetak atau di pengelola kata sandi). '
+            'Tiap kode hanya berlaku sekali, dipakai di kolom kode 2FA bila ponsel hilang. '
+            'Kode ini <strong>tidak akan ditampilkan lagi</strong>.</p><ul class="codes">%s</ul>'
+            '<p><a class="btn" href="/">Saya sudah menyimpannya</a></p></div>') % (lead, items)
+    return page("Kode pemulihan 2FA", body, ctx, center=True)
+
+
+def recovery_manage_page(ctx, left):
+    body = ('<form method="post" action="/recovery" class="card narrow">%s<p>Kode pemulihan tersisa: <strong>%d</strong>.</p>'
+            '<p class="muted">Membuat ulang kode membuat semua kode lama tidak berlaku. Masukkan kata sandi Anda untuk melanjutkan.</p>'
+            '<label>Kata sandi<input name="password" type="password" required autocomplete="current-password"></label>'
+            '<button class="btn" type="submit">Buat ulang kode pemulihan</button></form>') % (csrf_field(ctx), left)
+    return page("Kode pemulihan 2FA", body, ctx, "/recovery")
 
 
 def dashboard(ctx, d):
@@ -262,9 +283,12 @@ def audit_page(ctx, entries):
 
 def admins_page(ctx, admins):
     rows = "".join('<tr><td data-label="Admin">%s</td><td data-label="Peran">%s</td><td data-label="2FA">%s</td><td class="act">'
-                   '<form method="post" action="/admins/reset-totp" data-confirm="Reset 2FA admin ini?">%s<input type="hidden" name="name" value="%s">'
+                   '%s<form method="post" action="/admins/reset-totp" data-confirm="Reset 2FA admin ini? Semua sesi dan kode pemulihannya dicabut.">%s<input type="hidden" name="name" value="%s">'
                    '<button class="btn small ghost" type="submit">Reset 2FA</button></form></td></tr>' % (
-                       e(n), e(r), "aktif" if en else "belum", csrf_field(ctx), e(n)) for n, r, en in admins)
+                       e(n), e(r), "aktif" if en else "belum", (
+                           '<form method="post" action="/admins/enroll-token">%s<input type="hidden" name="name" value="%s">'
+                           '<button class="btn small" type="submit">Buat token 2FA</button></form> ' % (csrf_field(ctx), e(n))) if not en else "",
+                       csrf_field(ctx), e(n)) for n, r, en in admins)
     body = '<table class="tbl"><thead><tr><th>Admin</th><th>Peran</th><th>2FA</th><th></th></tr></thead><tbody>%s</tbody></table>' % rows
     return page("Admin panel", body, ctx, "", actions='<a class="btn" href="/admins/new">+ Tambah admin</a>')
 
