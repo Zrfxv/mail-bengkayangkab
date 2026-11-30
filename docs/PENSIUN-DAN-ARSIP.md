@@ -1,4 +1,4 @@
-# Pensiun, akun tidak aktif, arsip, dan pembersihan kotak surel (1.1.0, tombol Pulihkan akun 1.1.1)
+# Pensiun, akun tidak aktif, arsip, dan pembersihan kotak surel (1.1.0, tombol Pulihkan akun 1.1.1, pencarian 1.1.2)
 
 Dokumen ini menjelaskan fitur baru versi 1.1.0 sesuai perilaku kodenya. Bagian yang belum terverifikasi atau belum pernah dijalankan ditandai jelas. Ringkasan apa yang belum diuji ada di [bagian 14](#14-yang-belum-diuji-dan-pertanyaan-terbuka).
 
@@ -263,6 +263,12 @@ Akun yang dihapus **sebelum** 1.1.0 meninggalkan data surel yatim di `data/mail-
   - **Keamanan data.** Pekerja di mailserver memeriksa ulang daftar akun di bawah kunci tepat sebelum menghapus kotak surel. Akun yang dibuat ulang selalu menang walau permintaan pembatalan terlambat dibaca, dan pekerjaannya ditandai `recreated`. Panel tetap mengirim pembatalan lebih dulu agar status bersih.
 - **Cara manual** masih bisa: buat ulang akun dengan alamat yang sama lewat **+ Tambah akun** atau CSV. Data pegawai tidak ikut kembali dengan cara ini.
 - Setelah status `purged`, data hanya bisa dipulihkan dari arsip (bila dibuat) atau dari backup `scripts/backup.sh`.
+
+### Mencari (1.1.2)
+
+- **Pensiun**: kolom cari di atas tab mencocokkan sebagian teks email, nama pegawai, kategori jabatan, dan NIP. NIP hanya dicocokkan bila yang mencari superadmin dan kueri berupa angka. Helpdesk hanya bisa mencari email, nama, dan jabatan, jadi NIP tersamar tidak bisa ditebak. Kueri tetap terbawa saat pindah tab atau halaman, angka di tiap tab menunjukkan hasil untuk kueri itu, dan **Reset** mengosongkannya. Satu halaman memuat 50 baris.
+- **Arsip & pembersihan** (superadmin): satu kolom cari menyaring tabel pembersihan (email, nama status) dan daftar arsip (nama berkas, email, tanggal seperti `2026-12-01`). Pilihan status menyaring tabel pembersihan saja. Tiap tabel dibagi per 25 baris dengan nomor halaman sendiri.
+- Kueri dibatasi 64 karakter dan selalu di-escape. Caddy tidak mencatat kueri `q` di log akses, jadi NIP yang diketik tidak masuk log. NIP tidak masuk audit.
 
 ## 11. Membuka dan mengambil arsip
 

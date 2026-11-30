@@ -44,6 +44,7 @@ SEC_HEADERS = [
     ("X-Frame-Options", "DENY"), ("X-Robots-Tag", "noindex, nofollow"),
 ]
 PAGE_SIZE = 25
+PENSIUN_PAGE_SIZE = 50
 STATIC_FILES = {"style.css", "app.js", "theme.js", "logo.png", "favicon.ico"}
 FILTERS = ("all", "off", "near", "full", "limited", "pensiun_segera", "sudah_pensiun", "kontrak", "belum_diisi", "tidak_aktif")
 SORTS = ("email", "usage", "pensiun")
@@ -753,8 +754,18 @@ class App:
     @route("GET", "/pensiun", "any")
     def pensiun_get(self, req, sess, ctx):
         flt = req.q("filter") if req.q("filter") in PENSIUN_FILTERS else "all"
+        q = req.q("q").strip().lower()[:64]
+        sup = sess.role == "superadmin"
         edata = self.employee_data()
         rows = self.rows(edata)
+
+        def hit(r):
+            if not q:
+                return True
+            # NIP hanya dicocokkan untuk superadmin (helpdesk tidak boleh menebak NIP lewat pencarian)
+            return (q in r["email"] or q in r["nama"].lower() or q in (r["kategori"] or "").lower()
+                    or (sup and q.isdigit() and q in r["nip"]))
+        rows = [r for r in rows if hit(r)]
         for r in rows:
             r["nip"] = ""
         counts = {"all": sum(1 for r in rows if r["sortdate"] is not None)}
@@ -766,7 +777,7 @@ class App:
             rows = [r for r in rows if self.match_filter(r, flt)]
         rows.sort(key=self.pensiun_key)
         total = len(rows)
-        pages = max(1, -(-total // 50))
+        pages = max(1, -(-total // PENSIUN_PAGE_SIZE))
         try:
             page = min(max(1, int(req.q("page", "1"))), pages)
         except ValueError:
@@ -774,7 +785,7 @@ class App:
         notes = list(edata[2])
         if not os.path.exists(self.employees.path):
             notes.append("Belum ada data pegawai (berkas employees.json belum dibuat). Isi lewat tombol Kelola di tiap akun atau impor dari CSV.")
-        d = {"rows": rows[(page - 1) * 50: page * 50], "filter": flt, "counts": counts, "total": total, "pages": pages, "page": page,
+        d = {"rows": rows[(page - 1) * PENSIUN_PAGE_SIZE: page * PENSIUN_PAGE_SIZE], "filter": flt, "q": q, "counts": counts, "total": total, "pages": pages, "page": page,
              "notes": notes, "cats": edata[1].ordered(), "cats_source": edata[1].source,
              "convention": self.cfg.pensiun_convention, "warn_months": self.cfg.pensiun_warn_months,
              "contract_days": self.cfg.pensiun_contract_warn_days, "today": datetime.date.today()}
@@ -899,8 +910,27 @@ class App:
     @route("GET", "/mailops", "super")
     def mailops_get(self, req, sess, ctx):
         self.prune_deleted()
-        d = {"state": self.mailops.state(), "age": self.mailops.age(), "jobs": self.mailops.jobs(),
-             "archives": self.mailops.archives(), "results": self.mailops.results()[:15],
+        q = req.q("q").strip().lower()[:64]
+        status = req.q("status") if req.q("status") in views.JOB_FILTERS else "all"
+
+        def num(name, pages):
+            try:
+                return min(max(1, int(req.q(name, "1"))), pages)
+            except ValueError:
+                return 1
+
+        all_jobs, all_arch = self.mailops.jobs(), self.mailops.archives()
+        jobs = [j for j in all_jobs if (status == "all" or j.state == views.JOB_FILTERS[status])
+                and (not q or q in j.email.lower() or q in views.JOB_STATE.get(j.state, ("", j.state))[1].lower())]
+        arch = [a for a in all_arch if not q or q in a.file.lower() or q in a.email.lower() or q in views._when(a.epoch)]
+        jpages = max(1, -(-len(jobs) // PAGE_SIZE))
+        apages = max(1, -(-len(arch) // PAGE_SIZE))
+        jp, ap = num("jp", jpages), num("ap", apages)
+        d = {"state": self.mailops.state(), "age": self.mailops.age(),
+             "jobs": jobs[(jp - 1) * PAGE_SIZE: jp * PAGE_SIZE], "archives": arch[(ap - 1) * PAGE_SIZE: ap * PAGE_SIZE],
+             "q": q, "status": status, "jp": jp, "jpages": jpages, "ap": ap, "apages": apages,
+             "jtotal": len(jobs), "atotal": len(arch), "jall": len(all_jobs), "aall": len(all_arch),
+             "results": self.mailops.results()[:15],
              "purge": self.cfg.purge_enabled, "grace": self.cfg.purge_grace_days, "now": int(time.time())}
         return Response(200, views.mailops_page(ctx, d))
 

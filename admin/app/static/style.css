@@ -73,8 +73,8 @@ input:focus, select:focus { outline: 3px solid var(--accent); outline-offset: 1p
 .btn.ghost:hover { background: var(--brand-soft); }
 .btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
 .btn.small { padding: 4px 12px; font-size: 14px; }
-.search { display: flex; flex: 1; gap: 8px; min-width: 240px; }
-.search input { flex: 1; min-width: 200px; margin: 0; }
+.search { display: flex; flex: 1; flex-wrap: wrap; gap: 8px; min-width: 240px; }
+.search input { flex: 1 1 200px; min-width: 0; margin: 0; }
 .search select { width: auto; margin: 0; }
 .muted { color: var(--muted); font-size: 14px; }
 .flash { padding: 10px 14px; border-radius: 10px; margin-bottom: 12px; background: var(--brand-soft); border: 1px solid var(--brand); }

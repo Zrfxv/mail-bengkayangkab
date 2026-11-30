@@ -712,18 +712,41 @@ def holdqueue_page(ctx, state, age, rows, by_sender, results):
 
 
 # ---- halaman Pensiun, impor CSV, arsip dan pembersihan -------------------------------
-def _purl(filter_, page_=1):
-    return "/pensiun?filter=%s&amp;page=%d" % (e(filter_), page_)
+def _purl(d, filter_=None, page_=1):
+    return "/pensiun?q=%s&amp;filter=%s&amp;page=%d" % (quote(d.get("q", "")), e(filter_ or d["filter"]), page_)
+
+
+def _pager(page_, pages, url):
+    """Navigasi halaman; url(n) mengembalikan tautan (sudah di-escape) untuk halaman n."""
+    if pages <= 1:
+        return ""
+    nums = "".join(
+        ('<span class="btn small cur">%d</span>' % n) if n == page_ else '<a class="btn small ghost" href="%s">%d</a>' % (url(n), n)
+        for n in range(max(1, page_ - 2), min(pages, page_ + 2) + 1))
+    return '<div class="pager">%s%s%s<span class="muted">Halaman %d dari %d</span></div>' % (
+        ('<a class="btn small ghost" href="%s">Sebelumnya</a>' % url(page_ - 1)) if page_ > 1 else "", nums,
+        ('<a class="btn small ghost" href="%s">Berikutnya</a>' % url(page_ + 1)) if page_ < pages else "", page_, pages)
+
+
+def _empty(q, text):
+    """Pesan kosong: bila ada kueri, tampilkan 'Tidak ada hasil untuk ...' (kueri di-escape)."""
+    return ('Tidak ada hasil untuk &ldquo;%s&rdquo;.' % e(q)) if q else text
+
+
+def _resultline(q, n, reset):
+    if not q:
+        return ""
+    return '<p class="muted">%d hasil untuk &ldquo;%s&rdquo;. <a href="%s">Reset pencarian</a></p>' % (n, e(q), reset)
 
 
 def pensiun_page(ctx, d):
     sup = ctx["role"] == "superadmin"
     c = d["counts"]
     cards = "".join('<a class="card statcard%s" href="%s"><span class="big">%d</span><span>%s</span></a>' % (
-        " on" if d["filter"] == k else "", _purl(k), c[k], label)
+        " on" if d["filter"] == k else "", _purl(d, k), c[k], label)
         for k, label in (("pensiun_segera", "Pensiun dalam %d bulan" % d["warn_months"]), ("sudah_pensiun", "Sudah pensiun"),
                          ("kontrak", "Kontrak berakhir atau segera berakhir"), ("belum_diisi", "Data belum diisi")))
-    tabs = "".join('<a class="tab%s" href="%s">%s <span class="count">%d</span></a>' % (" on" if d["filter"] == k else "", _purl(k), label, c[k])
+    tabs = "".join('<a class="tab%s" href="%s">%s <span class="count">%d</span></a>' % (" on" if d["filter"] == k else "", _purl(d, k), label, c[k])
                    for k, label in (("all", "Semua yang punya tanggal"), ("pensiun_segera", "Pensiun segera"), ("sudah_pensiun", "Sudah pensiun"),
                                     ("kontrak", "Kontrak"), ("belum_diisi", "Data belum diisi")))
     rows = []
@@ -737,19 +760,20 @@ def pensiun_page(ctx, d):
                         " ".join(emp_badges({**a, "inactive": None})) or '<span class="tag on">Aktif</span>'))
     table = ('<table class="tbl pensiun"><thead><tr><th>Akun</th><th>Nama</th><th>Jenis</th><th>Jabatan (BUP)</th><th>Pensiun</th><th>Akhir kontrak</th>'
              '<th>Status</th></tr></thead><tbody>%s</tbody></table>') % (
-        "".join(rows) or '<tr><td colspan="7" class="muted">Tidak ada akun pada daftar ini.</td></tr>')
-    pager = ""
-    if d["pages"] > 1:
-        pager = '<div class="pager">%s%s<span class="muted">Halaman %d dari %d</span></div>' % (
-            '<a class="btn small ghost" href="%s">Sebelumnya</a>' % _purl(d["filter"], d["page"] - 1) if d["page"] > 1 else "",
-            '<a class="btn small ghost" href="%s">Berikutnya</a>' % _purl(d["filter"], d["page"] + 1) if d["page"] < d["pages"] else "",
-            d["page"], d["pages"])
+        "".join(rows) or '<tr><td colspan="7" class="muted">%s</td></tr>' % _empty(d.get("q", ""), "Tidak ada akun pada daftar ini."))
+    pager = _pager(d["page"], d["pages"], lambda n: _purl(d, None, n))
+    ph = "Cari email, nama, NIP atau jabatan" if sup else "Cari email, nama atau jabatan"
+    search = ('<div class="toolbar"><form method="get" action="/pensiun" class="search"><input name="q" value="%s" placeholder="%s" maxlength="64" aria-label="Cari pegawai">'
+              '<input type="hidden" name="filter" value="%s"><button class="btn" type="submit">Cari</button>%s</form></div>%s') % (
+        e(d.get("q", "")), e(ph), e(d["filter"]),
+        ('<a class="btn ghost" href="/pensiun?filter=%s">Reset</a>' % e(d["filter"])) if d.get("q") else "",
+        _resultline(d.get("q", ""), d["total"], "/pensiun?filter=%s" % e(d["filter"])))
     cats = "".join('<tr><td data-label="Kategori">%s%s</td><td data-label="BUP">%s</td><td data-label="Dasar">%s</td></tr>' % (
         e(x["label"]), ' <span class="tag warn">perlu verifikasi</span>' if x.get("verifikasi") else "",
         ("%d tahun" % x["bup"]) if x["bup"] else "isi manual", e(x["dasar"] or "-")) for x in d["cats"])
     conv = "akhir bulan ketika usia BUP tercapai" if d["convention"] == "akhir_bulan" else "ulang tahun ke-BUP"
     actions = ('<a class="btn" href="/pensiun/import">Impor CSV</a>' if sup else "")
-    body = ('%s<div class="grid statgrid">%s</div><div class="tabs">%s</div>%s%s'
+    body = ('%s<div class="grid statgrid">%s</div>' + search + '<div class="tabs">%s</div>%s%s'
             '<p class="muted">Tanggal pensiun dihitung dari tanggal lahir dan BUP efektif (BUP manual bila ada, selain itu BUP kategori jabatan). '
             'Konvensi: %s. Penanda "segera" memakai jendela %d bulan (pensiun) dan %d hari (kontrak).</p>'
             '<details class="card"><summary><strong>Tabel BUP yang berlaku</strong> (%s)</summary>'
@@ -799,6 +823,10 @@ def _when(ts):
 JOB_STATE = {"waiting": ("warn", "Menunggu masa tenggang"), "archiving": ("warn", "Mengarsipkan"), "failed": ("off", "Gagal"),
              "purged": ("on", "Sudah dibersihkan"), "cancelled": ("mute", "Dibatalkan"), "recreated": ("mute", "Akun dibuat ulang"),
              "archived": ("on", "Diarsipkan (tanpa pembersihan)")}
+JOB_FILTERS = {"all": None, "waiting": "waiting", "archiving": "archiving", "failed": "failed", "cancelled": "cancelled",
+               "recreated": "recreated", "purged": "purged"}
+JOB_FILTER_LABEL = {"all": "Semua status", "waiting": "Menunggu", "archiving": "Mengarsipkan", "failed": "Gagal", "cancelled": "Dibatalkan",
+                    "recreated": "Dipulihkan", "purged": "Dibersihkan"}
 ARCH_STATE = {"none": "Tanpa arsip", "pending": "Arsip menunggu", "done": "Arsip selesai", "failed": "Arsip gagal"}
 ENC_TEXT = {"age": "terenkripsi (age)", "gpg": "terenkripsi (gpg)", "plain": "TIDAK terenkripsi"}
 
@@ -834,19 +862,36 @@ def mailops_page(ctx, d):
                          e(j.email), e(_when(j.requested)), e(_when(j.purge_after) if j.purge_after else "tidak otomatis"), e(arch), cls, e(label),
                          (' <span class="muted">%s</span>' % e(j.note)) if j.note else "", cancel))
     jobs = ('<table class="tbl"><thead><tr><th>Akun</th><th>Dihapus</th><th>Dibersihkan</th><th>Arsip</th><th>Status</th><th></th></tr></thead>'
-            '<tbody>%s</tbody></table>') % ("".join(jrows) or '<tr><td colspan="6" class="muted">Tidak ada pekerjaan.</td></tr>')
+            '<tbody>%s</tbody></table>') % ("".join(jrows) or '<tr><td colspan="6" class="muted">%s</td></tr>' % _empty(
+                d["q"] or ("" if d["status"] == "all" else JOB_FILTER_LABEL[d["status"]]), "Tidak ada pekerjaan."))
     arows = "".join('<tr><td data-label="Berkas"><code class="wrap-any">%s</code></td><td data-label="Akun">%s</td><td data-label="Ukuran">%s</td>'
                     '<td data-label="Dibuat">%s</td><td data-label="Enkripsi"><span class="tag %s">%s</span></td></tr>' % (
                         e(a.file), e(a.email), e(fmt_bytes(a.bytes)), e(_when(a.epoch)), "warn" if a.enc == "plain" else "on", e(ENC_TEXT[a.enc]))
                     for a in d["archives"])
     archives = ('<table class="tbl"><thead><tr><th>Berkas</th><th>Akun</th><th>Ukuran</th><th>Dibuat</th><th>Enkripsi</th></tr></thead><tbody>%s</tbody></table>'
                 '<p class="muted">Arsip disimpan di server (data/archive), tidak dapat diunduh lewat panel. Ambil lewat scp atau rsync dari server.</p>') % (
-        arows or '<tr><td colspan="5" class="muted">Belum ada arsip.</td></tr>')
+        arows or '<tr><td colspan="5" class="muted">%s</td></tr>' % _empty(d["q"], "Belum ada arsip."))
     rrows = "".join('<tr><td data-label="Waktu">%s</td><td data-label="Status">%s</td><td data-label="Pesan">%s</td></tr>' % (
         e(_when(r.epoch)), e(r.status), e(r.message)) for r in d["results"])
     results = ('<table class="tbl"><thead><tr><th>Waktu</th><th>Status</th><th>Pesan</th></tr></thead><tbody>%s</tbody></table>') % (
         rrows or '<tr><td colspan="3" class="muted">Belum ada.</td></tr>')
+    def murl(**over):
+        v = {"q": d["q"], "status": d["status"], "jp": d["jp"], "ap": d["ap"]}
+        v.update(over)
+        return "/mailops?q=%s&amp;status=%s&amp;jp=%d&amp;ap=%d" % (quote(v["q"]), e(v["status"]), v["jp"], v["ap"])
+    opts = "".join('<option value="%s"%s>%s</option>' % (k, " selected" if d["status"] == k else "", e(lbl)) for k, lbl in JOB_FILTER_LABEL.items())
+    filtering = bool(d["q"]) or d["status"] != "all"
+    search = ('<form method="get" action="/mailops" class="search"><input name="q" value="%s" placeholder="Cari email, status, nama arsip atau tanggal" '
+              'maxlength="64" aria-label="Cari pekerjaan dan arsip"><select name="status" aria-label="Status pekerjaan">%s</select>'
+              '<button class="btn" type="submit">Cari</button>%s</form>') % (
+        e(d["q"]), opts, '<a class="btn ghost" href="/mailops">Reset</a>' if filtering else "")
+    summary = ('<p class="muted">%d dari %d pekerjaan dan %d dari %d arsip cocok.</p>' % (d["jtotal"], d["jall"], d["atotal"], d["aall"])) if filtering else ""
+    if d["q"]:
+        summary = _resultline(d["q"], d["jtotal"] + d["atotal"], "/mailops") + summary
+    jobs += _pager(d["jp"], d["jpages"], lambda n: murl(jp=n))
+    archives = archives.replace("<p class=\"muted\">Arsip disimpan", _pager(d["ap"], d["apages"], lambda n: murl(ap=n)) + "<p class=\"muted\">Arsip disimpan")
     body = (note + '<div class="toolbar"><p class="muted grow">%s</p>%s</div>' % (e(mode), refresh)
+            + '<div class="toolbar">' + search + '</div>' + summary
             + '<h2>Pembersihan</h2>' + jobs + '<h2>Arsip</h2>' + archives + '<h2>Hasil permintaan terakhir</h2>' + results)
     return page("Arsip & pembersihan", body, ctx, "/mailops")
 
