@@ -101,9 +101,8 @@ def login_page(ctx, error="", need_code=True):
             '<label>Nama admin<input name="username" required maxlength="64" autocapitalize="none" autofocus></label>'
             '<label>Kata sandi<input name="password" type="password" required maxlength="256" autocomplete="current-password"></label>'
             '<label>Kode 2FA (6 digit) atau kode pemulihan<input name="code" maxlength="16" autocomplete="one-time-code"></label>'
-            '%s<details class="detail"><summary>Pertama kali masuk?</summary>'
-            '<label>Token pendaftaran 2FA<input name="token" maxlength="40" autocomplete="off" autocapitalize="characters"></label>'
-            '<p class="muted">Token diberikan superadmin (berlaku 24 jam, sekali pakai). Tanpa token, pendaftaran 2FA tidak dapat dimulai.</p></details>'
+            '<p class="muted">Pertama kali masuk atau 2FA baru direset? Kosongkan kolom kode 2FA, isi nama dan kata sandi, lalu daftarkan 2FA di halaman berikutnya.</p>'
+            '%s'
             '<button class="btn" type="submit">Masuk</button></form>') % (err, csrf_field(ctx), trust_box)
     return page("Masuk", body, ctx, center=True)
 
@@ -305,11 +304,9 @@ def audit_page(ctx, entries):
 
 def admins_page(ctx, admins):
     rows = "".join('<tr><td data-label="Admin">%s</td><td data-label="Peran">%s</td><td data-label="2FA">%s</td><td class="act">'
-                   '%s<form method="post" action="/admins/reset-totp" data-confirm="Reset 2FA admin ini? Semua sesi dan kode pemulihannya dicabut.">%s<input type="hidden" name="name" value="%s">'
+                   '<form method="post" action="/admins/reset-totp" data-confirm="Reset 2FA admin ini? Semua sesi dan kode pemulihannya dicabut.">%s<input type="hidden" name="name" value="%s">'
                    '<button class="btn small ghost" type="submit">Reset 2FA</button></form>%s</td></tr>' % (
-                       e(n), e(r), "aktif" if en else "belum", (
-                           '<form method="post" action="/admins/enroll-token">%s<input type="hidden" name="name" value="%s">'
-                           '<button class="btn small" type="submit">Buat token 2FA</button></form> ' % (csrf_field(ctx), e(n))) if not en else "",
+                       e(n), e(r), "aktif" if en else "belum",
                        csrf_field(ctx), e(n),
                        (' <form method="post" action="/admins/revoke-devices" data-confirm="Cabut semua perangkat tepercaya admin ini?">%s'
                         '<input type="hidden" name="name" value="%s"><button class="btn small ghost" type="submit">Cabut perangkat tepercaya</button></form>'

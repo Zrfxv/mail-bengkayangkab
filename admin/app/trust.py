@@ -9,6 +9,7 @@ import json
 import os
 import re
 import secrets
+import sys
 import threading
 import time
 
@@ -47,9 +48,16 @@ class TrustStore:
         try:
             with open(self.path, encoding="utf-8") as f:
                 d = json.load(f)
-            return d if isinstance(d, dict) else {}
-        except (OSError, ValueError):
+        except FileNotFoundError:
             return {}
+        except (OSError, ValueError) as ex:
+            sys.stderr.write("PERINGATAN: trusted-devices.json tidak dapat dibaca (%s), dianggap kosong\n" % type(ex).__name__)
+            return {}
+        if not isinstance(d, dict):
+            return {}
+        # abaikan catatan rusak atau berformat lama (bukan dict, tanpa user/created/exp bilangan)
+        return {k: v for k, v in d.items() if isinstance(v, dict) and isinstance(v.get("user"), str)
+                and isinstance(v.get("created"), (int, float)) and isinstance(v.get("exp"), (int, float))}
 
     def _save(self, d):
         os.makedirs(self.data_dir, exist_ok=True)

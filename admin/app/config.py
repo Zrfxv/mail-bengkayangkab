@@ -27,7 +27,7 @@ class Config:
     mail_log: str = "/var/log/mail/mail.log"
     idle_timeout: int = 1200       # 20 menit diam
     absolute_timeout: int = 28800  # 8 jam sejak login
-    enroll_ttl: int = 86400        # masa berlaku token pendaftaran 2FA (24 jam)
+    enroll_ttl: int = 900          # masa berlaku pendaftaran 2FA yang belum selesai (15 menit)
     audit_retention_days: int = 365  # 0 = tidak pernah dipangkas
     trust_days: int = 30           # masa perangkat tepercaya (lewati 2FA); 0 = fitur mati
     max_body: int = 16384
@@ -55,7 +55,7 @@ class Config:
         c.mail_log = env.get("ADMIN_MAIL_LOG", c.mail_log)
         c.idle_timeout = _num(env, "ADMIN_SESSION_IDLE_MIN", c.idle_timeout // 60, 1, 24 * 60) * 60
         c.absolute_timeout = _num(env, "ADMIN_SESSION_MAX_HOURS", c.absolute_timeout // 3600, 1, 72) * 3600
-        c.enroll_ttl = _num(env, "ADMIN_ENROLL_TOKEN_HOURS", c.enroll_ttl // 3600, 1, 168) * 3600
+        c.enroll_ttl = _num(env, "ADMIN_ENROLL_MINUTES", c.enroll_ttl // 60, 1, 120) * 60
         c.audit_retention_days = _num(env, "AUDIT_RETENTION_DAYS", c.audit_retention_days, 0, 36500)
         c.trust_days = _num(env, "ADMIN_TRUST_DAYS", c.trust_days, 0, 365)
         return c

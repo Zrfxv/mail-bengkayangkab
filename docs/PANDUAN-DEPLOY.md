@@ -768,7 +768,7 @@ nano .env
 | `ADMIN_BASIC_USER`, `ADMIN_BASIC_HASH` | Basic auth Caddy opsional di depan halaman login. Buat dengan `scripts/admin-basic-auth.sh`. Kosong = mati |
 | `AUDIT_RETENTION_DAYS` | Umur audit (hari) sebelum dipangkas otomatis. Bawaan 365, 0 = tidak dipangkas |
 | `ADMIN_TRUST_DAYS` | Masa "percayai perangkat ini" di login panel (bawaan 30 hari, 0 = fitur mati). Lihat KEAMANAN.md 9.1a |
-| `ADMIN_SESSION_IDLE_MIN`, `ADMIN_SESSION_MAX_HOURS`, `ADMIN_ENROLL_TOKEN_HOURS` | Batas sesi diam (20 menit), sesi total (8 jam), dan masa token pendaftaran 2FA (24 jam) |
+| `ADMIN_SESSION_IDLE_MIN`, `ADMIN_SESSION_MAX_HOURS`, `ADMIN_ENROLL_MINUTES` | Batas sesi diam (20 menit), sesi total (8 jam), dan masa pendaftaran 2FA yang belum selesai (15 menit) |
 | `MEM_ADMIN` | Batas memori kontainer, bawaan `96m` |
 | `ADMIN_UID`, `ADMIN_GID` | Pemilik proses panel dan folder `data/admin`, bawaan `10001` |
 | `DEFAULT_QUOTA_MB` | Kuota bawaan akun baru dan akun tanpa kuota sendiri (jadi `POSTFIX_MAILBOX_SIZE_LIMIT` di DMS), bawaan `1024`. Jangan 0 |
@@ -795,7 +795,7 @@ sudo docker compose ps admin caddy
 sudo docker compose exec -it admin python -m app.cli create-admin NAMA --role superadmin
 ```
 
-Perintah itu mencetak **token pendaftaran 2FA** (sekali pakai, berlaku 24 jam). Bila kontainer `admin` belum berjalan, ganti `exec` dengan `run --rm`. Buka `https://admin-mail.bengkayangkab.go.id`, isi nama, password, dan token (bagian "Pertama kali masuk?"), lalu daftarkan 2FA TOTP saat diminta (panel menampilkan kunci dan URI `otpauth://`, tanpa kode QR: ketik kunci itu ke aplikasi autentikator). Simpan **kode pemulihan** yang ditampilkan sesudahnya. Token baru: `docker compose exec admin python -m app.cli enroll-token NAMA`. Bila ponsel dan kode pemulihan hilang, reset lewat superadmin lain di menu Admin, atau lewat CLI: `docker compose exec admin python -m app.cli reset-admin-totp NAMA` (mencetak token baru). Detail perintah: [MENGELOLA-AKUN.md](MENGELOLA-AKUN.md#admin-pertama-bootstrap).
+Perintah itu hanya membuat akun. Buka `https://admin-mail.bengkayangkab.go.id`, isi nama dan password, **kosongkan kolom kode 2FA**, lalu daftarkan 2FA TOTP saat diminta (panel menampilkan kode QR untuk dipindai, dengan kunci teks sebagai cadangan). Simpan **kode pemulihan** yang ditampilkan sesudahnya. Bila ponsel dan kode pemulihan hilang, reset lewat superadmin lain di menu Admin, atau lewat CLI: `docker compose exec admin python -m app.cli reset-admin-totp NAMA` (admin lalu mendaftar ulang saat login berikutnya, tanpa token). Bila kontainer `admin` belum berjalan, ganti `exec` dengan `run --rm`. Risiko sisa: siapa pun yang tahu password sebelum admin mendaftar 2FA dapat mendaftar lebih dulu, lihat [KEAMANAN.md bagian 9.1](KEAMANAN.md#91-pendaftaran-2fa-saat-pertama-masuk-tanpa-token). Detail perintah: [MENGELOLA-AKUN.md](MENGELOLA-AKUN.md#admin-pertama-bootstrap).
 
 Mode `CADDY_TLS=internal` menghasilkan sertifikat self-signed, dan browser akan memberi peringatan. Cookie sesi panel bertanda Secure, jadi panel tetap harus dibuka lewat HTTPS.
 
@@ -851,10 +851,10 @@ sudo docker compose up -d --force-recreate mailserver   # berkas config/dms (use
 
 Surel tidak hilang karena data ada di `data/`. Mailserver beberapa menit tidak melayani selama dibuat ulang.
 
-**Variabel `.env` baru.** `.env` lama tidak diubah otomatis. Bandingkan dengan `.env.example` (blok "Panel admin" di dalamnya) dan tambahkan yang belum ada. Yang relevan untuk panel: `ADMIN_BASIC_USER` dan `ADMIN_BASIC_HASH` (basic auth Caddy opsional, buat dengan `scripts/admin-basic-auth.sh`), `AUDIT_RETENTION_DAYS`, `ADMIN_SESSION_IDLE_MIN`, `ADMIN_SESSION_MAX_HOURS`, `ADMIN_ENROLL_TOKEN_HOURS`, dan `DEFAULT_QUOTA_MB`. Semuanya punya nilai bawaan, jadi tidak wajib diisi. Penjelasan ada di [bagian 17.2](#172-variabel-env). Setelah mengubah `.env`, jalankan `sudo docker compose up -d`.
+**Variabel `.env` baru.** `.env` lama tidak diubah otomatis. Bandingkan dengan `.env.example` (blok "Panel admin" di dalamnya) dan tambahkan yang belum ada. Yang relevan untuk panel: `ADMIN_BASIC_USER` dan `ADMIN_BASIC_HASH` (basic auth Caddy opsional, buat dengan `scripts/admin-basic-auth.sh`), `AUDIT_RETENTION_DAYS`, `ADMIN_SESSION_IDLE_MIN`, `ADMIN_SESSION_MAX_HOURS`, `ADMIN_ENROLL_MINUTES`, dan `DEFAULT_QUOTA_MB`. Semuanya punya nilai bawaan, jadi tidak wajib diisi. Penjelasan ada di [bagian 17.2](#172-variabel-env). Setelah mengubah `.env`, jalankan `sudo docker compose up -d`.
 
 **Tema Roundcube.** Perubahan di `branding/custom.css` dan `branding/custom.js` terbaca dari mount folder, jadi cukup muat ulang browser dengan Ctrl+F5 (cache browser bisa menahan berkas lama). Bila `branding/favicon.ico` atau `watermark.html` yang diganti, buat ulang kontainer `roundcube` seperti di atas.
 
-**Pendaftaran 2FA admin.** Sejak versi ini, pendaftaran TOTP memakai token pendaftaran sekali pakai (berlaku `ADMIN_ENROLL_TOKEN_HOURS`, bawaan 24 jam), bukan lagi kunci yang muncul setelah password benar. Admin yang sudah punya 2FA tidak terpengaruh. Admin yang belum mendaftar atau perlu mengulang meminta token baru: `sudo docker compose exec admin python -m app.cli enroll-token NAMA`, atau superadmin lain lewat menu **Admin**. Detail: [MENGELOLA-AKUN.md](MENGELOLA-AKUN.md#admin-pertama-bootstrap).
+**Pendaftaran 2FA admin.** Tanpa token pendaftaran: admin yang belum punya 2FA login dengan password dan kolom 2FA kosong, lalu mendaftar dengan QR (berlaku `ADMIN_ENROLL_MINUTES`, bawaan 15 menit). Admin yang sudah punya 2FA tidak terpengaruh, dan catatan lama yang membawa token otomatis dirapikan. Bila panel menjawab "Terjadi galat internal.", lihat `sudo docker compose logs admin` dan [MENGELOLA-AKUN.md](MENGELOLA-AKUN.md#panel-admin-tidak-bisa-masuk-terjadi-galat-internal).
 
 **Belum diuji.** Perintah di bagian ini ditulis dari konfigurasi repo dan belum dijalankan di server nyata.

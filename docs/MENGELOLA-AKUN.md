@@ -216,20 +216,22 @@ Catatan:
 - `docker compose exec` butuh kontainer `admin` berjalan. Bila belum, gunakan `docker compose run --rm -it admin python -m app.cli create-admin NAMA --role superadmin`. Perintah `run` memakai mount dan UID yang sama dari `docker-compose.yml`, sehingga berkas `data/admin/admins.json` tertulis di tempat yang benar.
 - Tanpa terminal (stdin bukan TTY) CLI membaca satu baris dari stdin. Dengan terminal ia bertanya dua kali dan tidak menampilkan ketikan.
 - Password admin panel minimal 12 karakter dan maksimal 128, minimal 3 dari 4 jenis karakter, tidak sama dengan atau memuat nama pengguna atau domain, tidak berupa karakter berulang atau berurutan (mis. `aaaa`, `12345`), dan tidak memuat kata umum. Aturan yang sama berlaku untuk password kotak surel yang dibuat di panel. Bila ditolak, pesan kesalahan menyebut alasannya.
-- Perintah lain: `python -m app.cli list-admins`, `python -m app.cli enroll-token NAMA` (token pendaftaran 2FA baru), dan `python -m app.cli reset-2fa NAMA` (nama lama `reset-admin-totp` tetap berlaku). Lihat bagian "Reset dan ganti 2FA" di bawah.
+- Perintah lain: `python -m app.cli list-admins`, dan `python -m app.cli reset-2fa NAMA` (nama lama `reset-admin-totp` tetap berlaku). Lihat bagian "Reset dan ganti 2FA" di bawah.
 - Kebijakan login: setelah 5 kegagalan untuk satu nama admin, nama itu dikunci 30 detik, berlipat dua tiap kegagalan berikutnya sampai 15 menit. Kegagalan dari satu alamat IP dihitung sama, sehingga alamat itu terkunci untuk semua nama. Hukuman tersimpan di `data/admin` dan tetap berlaku setelah kontainer dimulai ulang. Nama yang tidak ada diperlakukan sama dengan nama yang ada. Akibatnya orang yang dapat menjangkau panel bisa mengunci sementara nama admin yang diketahuinya. Sesi habis setelah 20 menit tanpa aktivitas atau 8 jam sejak login (`ADMIN_SESSION_IDLE_MIN`, `ADMIN_SESSION_MAX_HOURS`). Ringkasan kontrol dan sarannya: [KEAMANAN.md bagian 9](KEAMANAN.md#9-penguatan-akses-panel-admin).
 - Pemakaian penyimpanan per akun dibaca dari laporan `usage-report.tsv` yang ditulis loop di kontainer mailserver tiap 5 menit ke `data/usage/` (panel tidak membaca isi kotak surel). Bila laporan belum ada atau lebih tua dari 30 menit, halaman Ringkasan dan Akun menampilkan banner peringatan dan panel mencoba membaca langsung; bila tidak boleh, nilainya tampil `?` dan "tidak diketahui", bukan 0. Setelah panel dibuka, nilai bisa kosong beberapa detik karena pemindaian berjalan di latar. Angka panel adalah ukuran berkas, sedangkan persentase webmail dihitung Dovecot dari ukuran pesan, jadi keduanya dapat berbeda sedikit.
 - Akun yang dinonaktifkan tetap menerima surel lewat Postfix dan tetap menghabiskan kuota; hanya login yang ditutup.
 - Panel hanya dapat dibuka lewat HTTPS (cookie sesi `__Host-sid` bertanda Secure), jadi pakai alamat `https://` lewat Caddy, bukan port 8080 langsung.
 
-Pendaftaran 2FA (TOTP) hanya dapat dimulai dengan **token pendaftaran** sekali pakai (berlaku 24 jam): CLI `create-admin` mencetaknya, dan superadmin membuatnya di menu **Kelola admin** (tombol **Buat token 2FA**, atau otomatis saat membuat admin atau me-reset 2FA). Di halaman login, admin mengisi nama, password, dan token (di bagian "Pertama kali masuk?"), lalu panel menampilkan **kode QR**. Buka aplikasi autentikator (Google Authenticator, Aegis, FreeOTP), pilih tambah akun, pindai kodenya, lalu masukkan kode 6 digit. Bila tidak bisa memindai, buka **Tidak bisa memindai?** untuk kunci rahasia dan URI `otpauth://` sebagai teks, lalu ketik kuncinya secara manual. Kode QR dibuat di server tanpa pustaka tambahan dan ditanam langsung di halaman (tidak ada gambar yang dapat disimpan atau di-cache, halaman `Cache-Control: no-store`). Panel kemudian menampilkan **10 kode pemulihan** sekali saja: simpan di tempat aman. Kode pemulihan dipakai di kolom kode 2FA bila ponsel hilang (tiap kode sekali pakai) dan dapat dibuat ulang di menu pengguna, **Kode pemulihan 2FA**. Password saja tidak pernah menampilkan kunci rahasia. Serahkan password awal dan token lewat jalur yang berbeda. Setelah itu setiap login meminta password dan kode TOTP.
+Pendaftaran 2FA (TOTP) dilakukan admin sendiri saat pertama masuk, **tanpa token**. Di halaman login, admin mengisi nama dan password dan **mengosongkan kolom kode 2FA**, lalu panel menampilkan **kode QR**. Buka aplikasi autentikator (Google Authenticator, Aegis, FreeOTP), pilih tambah akun, pindai kodenya, lalu masukkan kode 6 digit. Pendaftaran harus selesai dalam 15 menit (`ADMIN_ENROLL_MINUTES`) dan sebelum itu tidak ada halaman lain yang terbuka. Bila habis atau salah kode berkali-kali, login ulang. Bila tidak bisa memindai, buka **Tidak bisa memindai?** untuk kunci rahasia dan URI `otpauth://` sebagai teks, lalu ketik kuncinya secara manual. Kode QR dibuat di server tanpa pustaka tambahan dan ditanam langsung di halaman (tidak ada gambar yang dapat disimpan atau di-cache, halaman `Cache-Control: no-store`). Panel kemudian menampilkan **10 kode pemulihan** sekali saja: simpan di tempat aman. Kode pemulihan dipakai di kolom kode 2FA bila ponsel hilang (tiap kode sekali pakai) dan dapat dibuat ulang di menu pengguna, **Kode pemulihan 2FA**. Setelah itu setiap login meminta password dan kode TOTP. Superadmin tidak menyerahkan token apa pun, hanya password awal.
+
+**Risiko sisa, harap dipahami.** Sebelum admin yang sah mendaftarkan 2FA, password adalah satu-satunya penghalang. Siapa pun yang tahu password awal itu dapat masuk lebih dulu dan mendaftarkan 2FA di ponselnya sendiri. Karena itu: serahkan password awal hanya kepada orangnya lewat jalur aman, minta ia langsung masuk dan mendaftar 2FA, lalu ganti passwordnya di **Kata sandi saya**. Superadmin dapat memeriksa menu **Audit** untuk entri `enroll_2fa_mulai` dan `enroll_2fa_selesai`. Hal yang sama berlaku setelah **Reset 2FA**. Bila ada yang mencurigakan, jalankan **Reset 2FA** lagi dan ganti passwordnya. Rincian: [KEAMANAN.md bagian 9.1](KEAMANAN.md#91-pendaftaran-2fa-saat-pertama-masuk-tanpa-token).
 
 ### Reset dan ganti 2FA
 
 | Situasi | Cara |
 |---|---|
 | Ganti ponsel dan ponsel lama masih ada | Menu pengguna (nama di kanan atas) > **Ganti 2FA saya**. Isi password dan kode 2FA saat ini (atau satu kode pemulihan), pindai QR baru, masukkan kode 6 digit. 2FA lama tetap berlaku sampai kode baru benar, jadi proses yang ditinggalkan di tengah jalan tidak mengunci Anda. Setelah selesai, 10 kode pemulihan baru tampil sekali, kode lama mati, dan sesi Anda di perangkat lain berakhir |
-| Admin lain kehilangan ponsel dan kode pemulihan | Superadmin: menu **Kelola admin** > **Reset 2FA** pada barisnya. Rahasia dan kode pemulihan lama langsung tidak berlaku, semua sesi admin itu dicabut, dan token pendaftaran baru (24 jam, sekali pakai) tampil sekali untuk diserahkan ke admin itu, yang lalu mendaftar ulang dengan QR. Tercatat di audit sebagai `reset_2fa`. Helpdesk tidak dapat melakukannya, dan superadmin memakai **Ganti 2FA saya** untuk dirinya sendiri |
+| Admin lain kehilangan ponsel dan kode pemulihan | Superadmin: menu **Kelola admin** > **Reset 2FA** pada barisnya. Rahasia dan kode pemulihan lama langsung tidak berlaku dan semua sesi admin itu dicabut. Tidak ada token: admin itu cukup login dengan password dan kolom 2FA kosong, lalu mendaftar ulang dengan QR. Tercatat di audit sebagai `reset_2fa`. Helpdesk tidak dapat melakukannya, dan superadmin memakai **Ganti 2FA saya** untuk dirinya sendiri |
 | Kode pemulihan hampir habis atau bocor | Menu pengguna > **Kode pemulihan 2FA**, isi password, kode lama diganti 10 kode baru |
 | Darurat: tidak ada superadmin yang bisa masuk | Orang dengan akses server menjalankan perintah di bawah |
 
@@ -239,7 +241,7 @@ Reset darurat lewat server (butuh kontainer `admin-panel` berjalan; bila belum, 
 sudo docker compose exec admin python -m app.cli reset-2fa NAMA
 ```
 
-Perintah ini mencetak token pendaftaran baru sekali saja. Sesi yang sedang berjalan otomatis berhenti pada permintaan berikutnya, tanpa memulai ulang kontainer. Daftar admin: `docker compose exec admin python -m app.cli list-admins`.
+Perintah ini tidak mencetak token: admin itu mendaftar ulang saat login berikutnya dengan password dan kolom 2FA kosong. Sesi yang sedang berjalan otomatis berhenti pada permintaan berikutnya, tanpa memulai ulang kontainer. Daftar admin: `docker compose exec admin python -m app.cli list-admins`.
 
 ### Tanya jawab: ganti 2FA, 2FA hilang, dan perangkat tepercaya
 
@@ -248,8 +250,8 @@ Perintah ini mencetak token pendaftaran baru sekali saja. Sesi yang sedang berja
 **Bagaimana bila admin tidak punya perangkat 2FA saat login (ponsel hilang atau rusak)?** Pilih sesuai keadaan:
 
 1. Punya kode pemulihan: di halaman login, isi kode pemulihan (10 karakter, mis. `ABCDE-FGHJK`) di kolom kode 2FA sebagai ganti kode 6 digit. Tiap kode hanya sekali pakai. Setelah masuk, buka **Ganti 2FA saya** (kode pemulihan juga diterima di sana), daftarkan perangkat baru, dan simpan 10 kode pemulihan baru.
-2. Tidak punya kode pemulihan juga: superadmin membuka **Kelola admin**, menekan **Reset 2FA** pada baris admin itu, lalu menyerahkan token pendaftaran baru (24 jam, sekali pakai). Admin mendaftar ulang dengan QR lewat bagian "Pertama kali masuk?" di halaman login.
-3. Tidak ada superadmin yang bisa masuk: orang dengan akses server menjalankan `sudo docker compose exec admin python -m app.cli reset-2fa NAMA`, yang mencetak token pendaftaran baru.
+2. Tidak punya kode pemulihan juga: superadmin membuka **Kelola admin**, menekan **Reset 2FA** pada baris admin itu, lalu memberi tahu admin itu. Admin login dengan password dan kolom 2FA kosong, lalu mendaftar ulang dengan QR.
+3. Tidak ada superadmin yang bisa masuk: orang dengan akses server menjalankan `sudo docker compose exec admin python -m app.cli reset-2fa NAMA`, yang mereset 2FA tanpa token.
 
 **Bisakah ada pilihan "percayai perangkat ini 30 hari" supaya tidak selalu memasukkan kode 2FA?** Bisa, dan sifatnya pilihan. Di halaman login ada kotak **Percayai perangkat ini selama 30 hari**. Bila dicentang saat masuk dengan password dan kode 2FA yang benar, peramban itu menyimpan cookie `__Host-trust`. Pada login berikutnya dari peramban yang sama, kolom kode 2FA boleh dikosongkan, tetapi **kata sandi tetap selalu diminta**. Aturannya:
 
@@ -272,7 +274,7 @@ Perintah ini mencetak token pendaftaran baru sekali saja. Sesi yang sedang berja
 | Ubah kuota | Halaman akun, bagian **Ubah kuota** (superadmin) |
 | Nonaktifkan atau hapus akun | Halaman akun (superadmin). Nonaktifkan menutup login tanpa menghapus surel; hapus tidak menghapus folder surel di disk |
 | Alias | Menu **Alias** (superadmin). Sumber alias hanya boleh di domain `ALLOWED_DOMAIN` |
-| Kelola admin panel | Menu **Admin** (superadmin): tambah admin, buat token 2FA, reset 2FA |
+| Kelola admin panel | Menu **Admin** (superadmin): tambah admin, reset 2FA |
 | Log audit | Menu **Audit** (superadmin). Semua login (termasuk yang gagal dan penguncian), perubahan akun, dan reset tercatat di `data/admin/audit.log` (password dan token tidak pernah dicatat). Entri lebih tua dari `AUDIT_RETENTION_DAYS` (365 hari) dihapus otomatis |
 
 Pemakaian penyimpanan dibaca dari `maildirsize` bila ada, dan bila tidak ada panel menelusuri folder surel akun. DMS 17 memakai Dovecot 2.4 dengan `quota_driver = count`, yang tidak membuat `maildirsize`, jadi pada DMS 17 yang dipakai adalah penelusuran folder (belum diuji pada server nyata).
@@ -288,3 +290,14 @@ Bila berkas akun diubah bersamaan lewat CLI dan panel, perubahan terakhir yang m
 
 CLI di bagian 1 sampai 9 tetap bekerja karena panel hanya mengedit berkas yang sama dengan yang dibaca DMS. Tidak ada status yang tersimpan hanya di panel, kecuali akun admin panel dan log audit di `data/admin/`.
 <!-- panel-admin:selesai -->
+
+### Panel admin tidak bisa masuk: "Terjadi galat internal."
+
+Lihat lognya dulu: `sudo docker compose logs --tail 100 admin`. Setiap galat dicatat dengan traceback. Penyebab yang paling sering adalah izin `data/admin` berubah (mis. `chown -R` atau `chmod -R` rekursif di `/opt/mail`), sehingga panel (UID 10001) tidak dapat membaca atau menulis `admins.json`. Saat start panel memeriksa hal ini dan, bila bermasalah, berhenti dengan pesan di log yang menyebut berkas dan perbaikannya:
+
+```
+sudo chown -R 10001:10001 data/admin
+sudo docker compose restart admin
+```
+
+Admin lama yang masih membawa token pendaftaran dari versi sebelumnya tidak perlu apa-apa: login dengan password dan kolom 2FA kosong, lalu daftarkan 2FA.
