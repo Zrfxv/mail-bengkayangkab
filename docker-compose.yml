@@ -140,6 +140,62 @@ services:
       start_period: 90s
     networks: [mailnet]
 
+  admin:
+    # Panel web untuk mengelola akun email (tambah, ganti password, cari, kuota, pemakaian disk).
+    # Kode di ./admin, hanya pustaka standar Python. Tidak ada port yang dipublikasikan: hanya Caddy
+    # (host ${ADMIN_HOSTNAME}) yang dapat menjangkaunya lewat jaringan mailnet.
+    #
+    # Pertimbangan hak akses (detail di docs/KEAMANAN.md bagian panel admin):
+    # - TIDAK memakai docker.sock. Alternatif itu (seperti dms-gui) setara akses root ke host, jadi ditolak.
+    # - TIDAK ada helper berhak istimewa. Panel menulis langsung berkas akun DMS, yang diterapkan DMS otomatis.
+    # - Panel dapat mengubah akun, kuota, dan alias, serta membaca direktori surel (hanya stat dan
+    #   maildirsize). Panel tidak dapat menjalankan perintah di kontainer lain. Mount ro tetap
+    #   membuat berkas surel terlihat oleh proses panel; kodenya tidak pernah membuka berkas surel.
+    # - Sisa risiko: DMS mengharuskan berkas akun berada di akar config/dms, sehingga seluruh folder itu
+    #   harus rw (os.replace butuh direktori, bukan bind mount satu berkas). Kunci DKIM di
+    #   config/dms/rspamd/dkim ikut terjangkau secara teknis. Mitigasi: filesystem read_only, cap_drop ALL,
+    #   no-new-privileges, tanpa shell di kode, dan dms_store hanya membuka berkas yang ada di daftar putih
+    #   (diuji di admin/tests). Lihat docs/KEAMANAN.md.
+    build: ./admin
+    image: mail-bengkayangkab-admin:local
+    container_name: admin-panel
+    restart: unless-stopped
+    # Harus sama dengan pemilik data/admin dan folder config/dms (diatur scripts/setup.sh)
+    user: "${ADMIN_UID:-10001}:${ADMIN_GID:-10001}"
+    mem_limit: ${MEM_ADMIN:-96m}
+    pids_limit: 64
+    logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./config/dms:/dms
+      - ./data/mail-data:/var/mail:ro
+      - ./data/mail-logs:/var/log/mail:ro
+      - ./data/admin:/data
+    environment:
+      TZ: ${TZ:-Asia/Pontianak}
+      ALLOWED_DOMAIN: ${DOMAIN}
+      DEFAULT_QUOTA_MB: ${DEFAULT_QUOTA_MB:-1024}
+      ADMIN_DMS_DIR: /dms
+      ADMIN_MAIL_DIR: /var/mail
+      ADMIN_DATA_DIR: /data
+      ADMIN_MAIL_LOG: /var/log/mail/mail.log
+      PORT: 8080
+      # Hanya alamat Caddy di mailnet yang dipercaya mengirim X-Real-IP
+      TRUSTED_PROXY: 172.28.0.0/24
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/healthz', timeout=3).read()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    networks: [mailnet]
+
   caddy:
     image: caddy:2.11.9-alpine
     container_name: caddy
@@ -159,6 +215,7 @@ services:
       - /config
     depends_on:
       - roundcube
+      - admin
     ports:
       - "80:80"
       - "443:443"
@@ -167,6 +224,8 @@ services:
       DOMAIN: ${DOMAIN}
       CADDY_TLS: ${CADDY_TLS:-internal}
       HSTS_MAX_AGE: ${HSTS_MAX_AGE:-31536000}
+      ADMIN_HOSTNAME: ${ADMIN_HOSTNAME:-admin-mail.${DOMAIN}}
+      ADMIN_ALLOW: ${ADMIN_ALLOW:-0.0.0.0/0 ::/0}
     volumes:
       - ./config/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./config/caddy/mta-sts.txt:/srv/mta-sts/mta-sts.txt:ro

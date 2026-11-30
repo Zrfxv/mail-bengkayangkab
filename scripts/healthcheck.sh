@@ -29,18 +29,24 @@ tls_old_rejected() {
   grep -qiE 'alert protocol version|alert handshake failure|wrong version number|handshake failure' <<<"$out"
 }
 tls12_ok() { openssl s_client -connect 127.0.0.1:993 -servername "$MAIL_HOSTNAME" -tls1_2 </dev/null 2>&1 | grep -q 'BEGIN CERTIFICATE'; }
+ADMIN_HOST=${ADMIN_HOSTNAME:-admin-mail.${DOMAIN}}
+# Panel harus menjawab (200 pada /healthz, atau 403 bila ADMIN_ALLOW membatasi dan klien lokal tidak termasuk)
+admin_panel() { [[ $(curl -ks -o /dev/null -w '%{http_code}' --max-time 10 --resolve "${ADMIN_HOST}:443:127.0.0.1" "https://${ADMIN_HOST}/healthz") =~ ^(200|403)$ ]]; }
+admin_noindex() { curl -ksI --max-time 10 --resolve "${ADMIN_HOST}:443:127.0.0.1" "https://${ADMIN_HOST}/" | grep -qi '^x-robots-tag:.*noindex'; }
 disk_ok() { [[ $(df --output=pcent "$ROOT_DIR" | tail -1 | tr -dc 0-9) -lt 85 ]]; }
 swap_on() { [[ $(awk '/SwapTotal/ {print $2}' /proc/meminfo) -gt 0 ]]; }
 env_perm() { [[ $(stat -c %a "$ROOT_DIR/.env") =~ ^(600|400)$ ]]; }
 cert_ok() { openssl x509 -checkend 1209600 -noout -in "$ROOT_DIR/data/certs/fullchain.pem"; }
 
-for c in mailserver roundcube caddy; do
+for c in mailserver roundcube caddy admin-panel; do
   chk "kontainer $c berjalan" running "$c"
   chk "kontainer $c sehat" healthy "$c"
 done
 for p in 25 465 587 993 443; do chk "port $p terbuka" port_open "$p"; done
 for p in 143 110 995 4190; do chk "port $p tidak terbuka dari host" port_closed "$p"; done
 chk "webmail merespons" webmail
+chk "panel admin merespons (host ${ADMIN_HOST})" admin_panel
+chk "panel admin mengirim X-Robots-Tag noindex" admin_noindex
 chk "HSTS aktif" hsts
 chk "header Server tidak bocor" no_server_header
 chk "/installer/ diblokir (404)" installer_blocked

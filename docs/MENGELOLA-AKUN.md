@@ -1,8 +1,8 @@
 # Mengelola akun email
 
-Saat ini **tidak ada panel admin web**. Akun dikelola lewat terminal di server (container Proxmox tempat Docker berjalan), memakai skrip repo ini dan perintah `setup` bawaan docker-mailserver (DMS). Pengguna biasa hanya memakai webmail untuk membaca dan mengirim surel, mengatur filter, dan balasan otomatis. Mengganti password sendiri lewat webmail belum tersedia (alasan di [bagian 8](#8-mengapa-pengguna-belum-bisa-ganti-password-sendiri-di-webmail)).
+Cara utama mengelola akun adalah **panel admin web** (bagian [10](#10-panel-admin-web)): tambah akun, reset password pengguna yang lupa, cari alamat email, dan lihat pemakaian penyimpanan tanpa memberi admin akses ke server. Terminal di server (container Proxmox tempat Docker berjalan) tetap tersedia sebagai cadangan lewat skrip repo ini dan perintah `setup` bawaan docker-mailserver (DMS). Pengguna biasa hanya memakai webmail untuk membaca dan mengirim surel, mengatur filter, dan balasan otomatis. Mengganti password sendiri lewat webmail belum tersedia (alasan di [bagian 8](#8-mengapa-pengguna-belum-bisa-ganti-password-sendiri-di-webmail)); pengguna meminta admin mereset lewat panel.
 
-Semua perintah di bawah dijalankan di folder repo (contoh `/opt/mail`) dan memakai nama kontainer `mailserver` seperti di `docker-compose.yml`. Perintah `docker exec` dengan `-it` diperlukan bila perintah menanyakan password.
+Bagian 1 sampai 9 menjelaskan cara CLI (cadangan). Semua perintah di bawah dijalankan di folder repo (contoh `/opt/mail`) dan memakai nama kontainer `mailserver` seperti di `docker-compose.yml`. Perintah `docker exec` dengan `-it` diperlukan bila perintah menanyakan password.
 
 ## Ringkasan
 
@@ -135,23 +135,71 @@ sudo cat config/dms/rspamd/dkim/*public.dns.txt
 
 Perbarui TXT `mail._domainkey.bengkayangkab.go.id` di DNS dengan isi baru. Detail DNS ada di [DNS-DAN-KEAMANAN.md](DNS-DAN-KEAMANAN.md) dan [PANDUAN-DEPLOY.md](PANDUAN-DEPLOY.md#11-rekaman-dns-spf-dkim-dmarc). Bila sudah ada kunci untuk selector yang sama, perintah di atas dapat menolak menimpa. Gunakan selector baru (mis. `mail2`) lalu perbarui DNS dengan nama selector itu.
 
-## 10. Panel admin web: perlu atau tidak?
+<!-- panel-admin:mulai -->
+## 10. Panel admin web
 
-Ada beberapa proyek komunitas untuk mengelola DMS lewat web. Tabel berikut dibuat dari halaman GitHub proyek (dibaca November 2026). Pemakaian memori tidak diukur di server ini.
+Panel ada di folder `admin/` (Python, hanya pustaka standar, tanpa dependensi pip) dan berjalan sebagai kontainer `admin-panel` di alamat `https://admin-mail.bengkayangkab.go.id` (nilai `ADMIN_HOSTNAME` di `.env`). Cara memasangnya ada di [PANDUAN-DEPLOY.md](PANDUAN-DEPLOY.md#17-panel-admin-akun-email). Model ancaman dan risiko sisa ada di [KEAMANAN.md](KEAMANAN.md#8-panel-admin-akun-email).
 
-| Pilihan | Keadaan | Catatan |
-|---|---|---|
-| CLI dan CSV (yang dipakai sekarang) | Tidak ada tambahan | 0 MB tambahan. Tidak ada permukaan serangan baru. Perlu akses SSH ke server. |
-| [docker-mailserver/docker-mailserver-admin](https://github.com/docker-mailserver/docker-mailserver-admin) | Repo di organisasi DMS, README menyebut "in development", commit terakhir Oktober 2021 | Tidak dipakai: tidak terawat. |
-| [audioscavenger/dms-gui](https://github.com/audioscavenger/dms-gui) | Aktif (commit Oktober 2026), 7 bintang | Membuat akun lewat `setup` di DMS memakai `docker.sock` dan menyisipkan REST API ke kontainer DMS yang menjalankan perintah sistem (dari README proyek). Kata sandi ikut disimpan di basis data GUI. |
-| [dunaj-dev/docker-mailserver-GUI](https://github.com/dunaj-dev/docker-mailserver-GUI) | Aktif (commit Oktober 2025), 38 bintang | Aplikasi Node.js dan React. Belum diperiksa lebih jauh. |
-| Mailcow, Mailu, dan sejenisnya | Suite email lengkap, bukan tambahan untuk DMS | Mengganti seluruh stack. Di luar lingkup dan memakan RAM jauh lebih besar. |
+### Mengapa bukan dms-gui atau panel komunitas lain
 
-Risiko memasang panel admin:
+Proyek yang ada dinilai November 2026. [docker-mailserver-admin](https://github.com/docker-mailserver/docker-mailserver-admin) tidak terawat (commit terakhir Oktober 2021). [dms-gui](https://github.com/audioscavenger/dms-gui) membuat akun dengan menjalankan perintah `setup` di kontainer DMS lewat `docker.sock` dan REST API tambahan di dalam kontainer DMS (dari README proyek). Akses `docker.sock` setara root di host, dan itu sama dengan memberi admin email akses ke server, persis yang ingin dihindari. Panel di repo ini tidak memakai `docker.sock`. Ia menulis langsung berkas akun DMS (`postfix-accounts.cf`, `dovecot-quotas.cf`, `postfix-virtual.cf`) yang diterapkan DMS secara otomatis, dan membaca ukuran direktori surel secara hanya-baca.
 
-- **Hak istimewa tinggi.** Panel yang memanggil `docker exec` lewat `docker.sock` setara akses root ke host. Kebocoran panel berarti seluruh server dan semua surel terambil.
-- **Permukaan serangan baru** di internet: login, sesi, dan dependensi Node.js yang harus diperbarui rutin. Proyeknya kecil dan jarang diaudit.
-- **Memori.** Satu proses Node.js biasanya puluhan sampai ratusan MB. Untuk host 4 GB, `.env.example` menyarankan batas mailserver 2048m, Roundcube 384m, Caddy 128m (total 2,6 GB, sisanya untuk sistem dan cache), jadi ruangnya sempit.
-- **Beban kerja.** Jumlah akun puluhan sampai ratusan dan jarang berubah, sehingga CLI atau CSV cukup.
+### Peran
 
-**Rekomendasi:** tetap pakai CLI dan CSV. Tidak ada GUI yang aman dan kecil secara jelas, jadi tidak ada yang dipasang. Bila instansi ingin pengelolaan lewat web, jalankan panel hanya di jaringan internal atau lewat VPN, jangan ditempatkan di belakang `mail.bengkayangkab.go.id` yang terbuka ke internet, tambahkan autentikasi di proxy, dan uji dulu di server terpisah.
+| Peran | Boleh |
+|---|---|
+| `superadmin` | Semuanya: tambah, hapus, nonaktifkan akun, ubah kuota, kelola alias, kelola admin panel, reset 2FA admin, baca log audit |
+| `helpdesk` | Cari akun, lihat pemakaian penyimpanan, reset password pengguna, ganti password sendiri |
+
+### Admin pertama (bootstrap)
+
+Panel butuh minimal satu admin sebelum bisa dipakai. Buat dari server, dengan kontainer `admin` yang sedang berjalan (`docker compose up -d --build admin caddy`):
+
+```bash
+# Password dibaca dari stdin (tidak tampil di daftar proses dan tidak di riwayat shell bila memakai read -s)
+read -rs -p "Password: " PW; echo
+printf '%s\n' "$PW" | docker compose exec -T admin python -m app.cli create-admin NAMA --role superadmin
+unset PW
+
+# Atau interaktif (diminta mengetik password dua kali): wajib -it, tanpa -T
+docker compose exec -it admin python -m app.cli create-admin NAMA --role superadmin
+```
+
+Catatan:
+
+- `docker compose exec` butuh kontainer `admin` berjalan. Bila belum, gunakan `docker compose run --rm -it admin python -m app.cli create-admin NAMA --role superadmin`. Perintah `run` memakai mount dan UID yang sama dari `docker-compose.yml`, sehingga berkas `data/admin/admins.json` tertulis di tempat yang benar.
+- Tanpa terminal (stdin bukan TTY) CLI membaca satu baris dari stdin. Dengan terminal ia bertanya dua kali dan tidak menampilkan ketikan.
+- Password admin panel minimal 12 karakter dan maksimal 128 (bila ditolak, pesan kesalahan menyebut alasannya).
+- Perintah lain: `python -m app.cli list-admins` dan `python -m app.cli reset-admin-totp NAMA` (bila admin kehilangan ponsel 2FA).
+- Panel hanya dapat dibuka lewat HTTPS (cookie sesi `__Host-sid` bertanda Secure), jadi pakai alamat `https://` lewat Caddy, bukan port 8080 langsung.
+
+Saat login pertama panel meminta mendaftarkan 2FA (TOTP): pindai kode QR atau masukkan kunci ke aplikasi autentikator (Google Authenticator, Aegis, FreeOTP), lalu masukkan kode 6 digit. Setelah itu setiap login meminta password dan kode TOTP.
+
+### Tugas harian di panel
+
+| Tugas | Cara |
+|---|---|
+| Cari alamat email pengguna yang lupa | Menu **Akun**, ketik sebagian nama di kolom cari. Daftar menampilkan alamat, kuota, pemakaian, dan login terakhir (bila terbaca dari log) |
+| Tambah akun | **Akun** > **Tambah akun** (superadmin). Isi nama sebelum `@`, password, dan kuota (bawaan `DEFAULT_QUOTA_MB`). Akun aktif dalam beberapa detik |
+| Reset password yang lupa | Buka akun, isi password baru di bagian **Ganti kata sandi**. Sampaikan password baru lewat jalur lain, minta pengguna menggantinya |
+| Lihat pemakaian per pengguna | Kolom pemakaian di daftar akun dan halaman rincian akun |
+| Lihat total penyimpanan | Menu **Ringkasan**: penyimpanan server (terpakai dan tersisa), total per domain, dan akun yang memakai 80% kuota atau lebih |
+| Ubah kuota | Halaman akun, bagian **Ubah kuota** (superadmin) |
+| Nonaktifkan atau hapus akun | Halaman akun (superadmin). Nonaktifkan menutup login tanpa menghapus surel; hapus tidak menghapus folder surel di disk |
+| Alias | Menu **Alias** (superadmin). Sumber alias hanya boleh di domain `ALLOWED_DOMAIN` |
+| Kelola admin panel | Menu **Admin** (superadmin): tambah admin, reset 2FA |
+| Log audit | Menu **Audit** (superadmin). Semua login, perubahan akun, dan reset tercatat di `data/admin/audit.log` (password tidak pernah dicatat) |
+
+Pemakaian penyimpanan dibaca dari `maildirsize` Dovecot (aktif karena `ENABLE_QUOTAS=1`), dengan penelusuran folder sebagai cadangan untuk akun yang belum punya berkas itu.
+
+### Mengubah kuota
+
+- **Lewat panel:** halaman akun, bagian **Ubah kuota**, lalu simpan. Panel menulis `config/dms/dovecot-quotas.cf`.
+- **Lewat CLI:** `docker exec mailserver setup quota set user@bengkayangkab.go.id 2G` (bagian 5). Panel dan CLI memakai berkas yang sama, jadi perubahan dari salah satunya terlihat di yang lain.
+
+Bila berkas akun diubah bersamaan lewat CLI dan panel, perubahan terakhir yang menulis berkas yang menang. Hindari memakai keduanya pada saat yang sama.
+
+### Bila panel tidak bisa dipakai
+
+CLI di bagian 1 sampai 9 tetap bekerja karena panel hanya mengedit berkas yang sama dengan yang dibaca DMS. Tidak ada status yang tersimpan hanya di panel, kecuali akun admin panel dan log audit di `data/admin/`.
+<!-- panel-admin:selesai -->

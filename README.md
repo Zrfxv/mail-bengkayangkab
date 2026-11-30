@@ -9,7 +9,8 @@ Dirancang untuk Ubuntu, RAM 2 GB (disarankan 4 GB), disk 50 GB (container LXC di
 |---|---|---|
 | mailserver | docker-mailserver | SMTP, IMAP, Rspamd, DKIM, fail2ban, sieve |
 | roundcube | roundcube/roundcubemail | Webmail (skin Elastic, lambang `branding/Lambang_Kabupaten_Bengkayang.png`) |
-| caddy | caddy | HTTPS otomatis untuk webmail |
+| caddy | caddy | HTTPS otomatis untuk webmail dan panel admin |
+| admin | dibangun dari `admin/` (Python, tanpa dependensi) | Panel web untuk mengelola akun email: tambah, reset password, cari, kuota, pemakaian disk |
 
 ```
 Internet --80/443--> [Caddy] --> [Roundcube] --IMAP/SMTP (jaringan internal)--+
@@ -42,13 +43,14 @@ Server baru dapat disiapkan dan diuji lebih dulu sementara cPanel tetap melayani
 | `scripts/migrate-imapsync.sh` | Migrasi dari cPanel: `initial`, `delta`, `final` |
 | `scripts/sync-certs.sh` | Salin sertifikat Caddy ke mailserver |
 | `scripts/backup.sh`, `scripts/restore.sh` | Backup terenkripsi (age atau gpg) dan pemulihan |
-| `scripts/healthcheck.sh` | Cek kesehatan stack |
+| `scripts/healthcheck.sh` | Cek kesehatan stack (termasuk panel admin) |
 
 ## Dokumen
 
 - [Panduan deploy lengkap (Proxmox LXC, Docker, deploy, DNS, backup)](docs/PANDUAN-DEPLOY.md)
 - [Kelayakan 2 GB dan pemilihan stack](docs/KELAYAKAN-2GB.md)
-- [Mengelola akun email (tambah, ganti password, hapus, kuota, alias, DKIM)](docs/MENGELOLA-AKUN.md)
+- [Mengelola akun email (panel web, tambah, ganti password, hapus, kuota, alias, DKIM)](docs/MENGELOLA-AKUN.md)
+- [Memasang panel admin akun email: bootstrap, 2FA, IP allowlist](docs/PANDUAN-DEPLOY.md#17-panel-admin-akun-email)
 - [Menarik surel dari cPanel lama, langkah demi langkah (imapsync)](docs/MIGRASI-IMAPSYNC-LANGKAH.md)
 - [Migrasi dan cutover bertahap, rollback](docs/MIGRASI-CUTOVER.md)
 - [Audit keamanan, risiko sisa, dan verifikasi](docs/KEAMANAN.md)

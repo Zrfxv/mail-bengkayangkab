@@ -81,6 +81,47 @@
 	}
 }
 
+# Panel admin akun email. Hostname terpisah dari webmail agar cookie, CSP, dan batas IP terisolasi.
+# ADMIN_ALLOW berisi daftar CIDR yang boleh mengakses (pisah spasi). Bawaan terbuka untuk semua;
+# di produksi batasi ke IP kantor atau VPN (docs/PANDUAN-DEPLOY.md bagian panel admin).
+# remote_ip memakai alamat TCP langsung; Caddy ini proxy terluar, jadi nilainya IP klien sebenarnya.
+{$ADMIN_HOSTNAME} {
+	tls {$CADDY_TLS} {
+		protocols tls1.2 tls1.3
+	}
+	encode zstd gzip
+	import security_headers
+
+	# Sama dengan CSP aplikasi (admin/app/web.py): tanpa skrip atau gaya inline, tanpa sumber luar
+	header Content-Security-Policy "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+	header X-Frame-Options "DENY"
+	header X-Robots-Tag "noindex, nofollow"
+	header Referrer-Policy "no-referrer"
+
+	@denied not remote_ip {$ADMIN_ALLOW:0.0.0.0/0 ::/0}
+	respond @denied "Forbidden" 403
+
+	request_body {
+		max_size 64KB
+	}
+
+	# Jangan catat cookie sesi dan header otorisasi
+	log {
+		output stderr
+		format filter {
+			request>headers>Cookie delete
+			request>headers>Authorization delete
+			wrap json
+		}
+	}
+
+	reverse_proxy admin:8080 {
+		# Caddy adalah proxy terluar: IP klien asli diteruskan sebagai X-Real-IP
+		header_up X-Real-IP {remote_host}
+		header_down -Server
+	}
+}
+
 # Kebijakan MTA-STS (RFC 8461). Perlu rekaman DNS A untuk mta-sts.<domain> dan TXT _mta-sts.
 # Lihat docs/DNS-DAN-KEAMANAN.md.
 mta-sts.{$DOMAIN} {

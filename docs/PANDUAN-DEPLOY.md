@@ -32,6 +32,7 @@ Tanda `[Proxmox]` berarti perintah dijalankan di shell host Proxmox (node `srv2`
 14. [Daftar verifikasi](#14-daftar-verifikasi)
 15. [Pemecahan masalah](#15-pemecahan-masalah)
 16. [Rollback](#16-rollback)
+17. [Panel admin akun email](#17-panel-admin-akun-email)
 
 ---
 
@@ -733,3 +734,85 @@ sudo scripts/healthcheck.sh
 Skrip meminta Anda mengetik `YA` sebelum menimpa data. Detail ada di [PINDAH-SERVER.md](PINDAH-SERVER.md).
 
 **Mundur dari perubahan Docker/OS.** Docker dapat dihapus dengan `sudo apt purge docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin`. Folder `/opt/mail/data` tidak ikut terhapus.
+
+---
+
+<!-- panel-admin:mulai -->
+## 17. Panel admin akun email
+
+Panel web untuk admin email (tambah akun, reset password, cari alamat, lihat penyimpanan) berjalan di kontainer `admin-panel` dan dilayani Caddy di hostname sendiri. Pemakaian sehari-hari: [MENGELOLA-AKUN.md](MENGELOLA-AKUN.md#10-panel-admin-web). Model ancaman: [KEAMANAN.md](KEAMANAN.md#8-panel-admin-akun-email).
+
+### 17.1 DNS
+
+Tambahkan rekaman A untuk hostname panel ke IP server (sama seperti `mail`):
+
+| Tipe | Nama | Nilai |
+|---|---|---|
+| A | admin-mail.bengkayangkab.go.id | IP_PUBLIK |
+
+Let's Encrypt (HTTP-01) membutuhkan hostname ini dapat dijangkau dari internet di port 80 saat sertifikat diterbitkan, sehingga rekaman A harus mengarah ke IP publik server. Pembatasan `ADMIN_ALLOW` hanya berlaku pada situs HTTPS panel, dan tantangan ACME ditangani Caddy sebelum aturan itu (belum diuji di server ini, periksa log Caddy saat penerbitan pertama).
+
+### 17.2 Variabel .env
+
+```bash
+# [CT]
+nano .env
+```
+
+| Variabel | Arti |
+|---|---|
+| `ADMIN_HOSTNAME` | Hostname panel, bawaan `admin-mail.<DOMAIN>` |
+| `ADMIN_ALLOW` | Daftar CIDR yang boleh membuka panel, dipisah spasi. Bawaan `0.0.0.0/0 ::/0` (terbuka untuk semua). **Di produksi batasi**, mis. `203.0.113.10/32 10.8.0.0/24` |
+| `MEM_ADMIN` | Batas memori kontainer, bawaan `96m` |
+| `ADMIN_UID`, `ADMIN_GID` | Pemilik proses panel dan folder `data/admin`, bawaan `10001` |
+| `DEFAULT_QUOTA_MB` | Kuota bawaan akun baru, bawaan `1024` |
+
+Pemasangan lama yang `.env`-nya dibuat sebelum panel ada: salin blok "Panel admin" dari `.env.example` ke `.env`.
+
+### 17.3 Bangun dan jalankan
+
+```bash
+# [CT]
+cd /opt/mail
+sudo scripts/setup.sh            # aman diulang: membuat data/admin (700) dan mengatur izin config/dms
+sudo docker compose config -q
+sudo docker compose up -d --build admin caddy
+sudo docker compose ps admin caddy
+```
+
+`setup.sh` memberi UID panel izin tulis pada **folder** `config/dms` (lewat `setfacl` bila ada, jika tidak `chown` folder tanpa `-R`). Izin berkas di dalamnya tidak diubah. Panel perlu izin pada folder karena menulis berkas sementara lalu me-rename-nya agar penulisan berkas akun atomik.
+
+### 17.4 Admin pertama dan 2FA
+
+```bash
+# [CT]
+sudo docker compose exec -it admin python -m app.cli create-admin NAMA --role superadmin
+```
+
+Bila kontainer `admin` belum berjalan, ganti `exec` dengan `run --rm`. Buka `https://admin-mail.bengkayangkab.go.id`, login, lalu daftarkan 2FA TOTP saat diminta (pindai QR dengan aplikasi autentikator). Bila ponsel hilang, reset lewat superadmin lain di menu Admin, atau lewat CLI: `docker compose exec admin python -m app.cli reset-admin-totp NAMA`. Detail perintah: [MENGELOLA-AKUN.md](MENGELOLA-AKUN.md#admin-pertama-bootstrap).
+
+Mode `CADDY_TLS=internal` menghasilkan sertifikat self-signed, dan browser akan memberi peringatan. Cookie sesi panel bertanda Secure, jadi panel tetap harus dibuka lewat HTTPS.
+
+### 17.5 Batasi akses: IP allowlist atau VPN
+
+Panel mengelola semua akun email, jadi jangan dibiarkan terbuka ke seluruh internet. Pilihan, dari yang paling disarankan:
+
+1. **VPN** ([WireGuard](https://www.wireguard.com/) atau [Tailscale](https://tailscale.com/)): admin tersambung ke VPN, lalu `ADMIN_ALLOW` diisi subnet VPN (mis. `10.8.0.0/24`). Panel tidak dapat dijangkau dari luar VPN.
+2. **IP kantor**: `ADMIN_ALLOW=203.0.113.10/32` (IP publik tetap kantor).
+3. Tanpa pembatasan: hanya untuk uji. Login dilindungi password dan TOTP, tetapi permukaan serangannya tetap terbuka.
+
+Setelah mengubah `ADMIN_ALLOW`: `sudo docker compose up -d caddy`. Uji dari IP di luar daftar: harus menerima `403 Forbidden`. `ADMIN_ALLOW` memakai alamat TCP klien. Bila ada proxy atau NAT lain di depan Caddy yang menyembunyikan IP klien, nilainya keliru dan harus ditinjau dahulu.
+
+### 17.6 Backup
+
+`scripts/backup.sh` ikut mengarsipkan `data/admin` (`admins.json` berisi hash password dan rahasia TOTP admin, serta `audit.log`) bila folder itu ada, dan `scripts/restore.sh` mengembalikan izin 700 serta pemiliknya. Arsip tetap terenkripsi (age atau gpg).
+
+### 17.7 Pemeriksaan
+
+`sudo scripts/healthcheck.sh` memeriksa kontainer `admin-panel`, jawaban `/healthz` lewat Caddy, dan header `X-Robots-Tag`. Bila `ADMIN_ALLOW` tidak mencakup 127.0.0.1, jawaban 403 dianggap normal.
+
+Pemecahan masalah singkat:
+
+- Panel gagal menulis akun ("izin ditolak"): jalankan ulang `sudo scripts/setup.sh`, atau periksa `ls -ld config/dms data/admin` (pemilik atau ACL harus UID `ADMIN_UID`).
+- IP di log audit tampak `172.28.0.x`: header `X-Real-IP` dari Caddy tidak sampai. Periksa `TRUSTED_PROXY` dan Caddyfile.
+<!-- panel-admin:selesai -->

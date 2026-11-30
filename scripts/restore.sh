@@ -45,5 +45,10 @@ chmod 600 .env 2>/dev/null || true
 mkdir -p data/certs
 chmod 700 data/certs
 chown -R 33:33 data/roundcube/db 2>/dev/null || true
+# Panel admin: data/admin hanya untuk UID panel (nilai sama dengan scripts/setup.sh)
+if [[ -d data/admin ]]; then
+  chmod 700 data/admin
+  chown -R "${ADMIN_UID:-10001}:${ADMIN_GID:-10001}" data/admin 2>/dev/null || true
+fi
 docker compose up -d
 log "Pemulihan selesai. Jalankan scripts/sync-certs.sh jika sertifikat belum ada, lalu scripts/healthcheck.sh."

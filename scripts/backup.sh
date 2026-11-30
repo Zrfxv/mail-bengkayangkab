@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Backup terenkripsi tanpa menghentikan layanan: data surel, state, konfigurasi, .env, DKIM, DB Roundcube.
+# Backup terenkripsi tanpa menghentikan layanan: data surel, state, konfigurasi, .env, DKIM, DB Roundcube, data panel admin (data/admin).
 # Pemakaian: scripts/backup.sh   (hasil: backups/mail-AAAAMMDD-JJMMSS.tar.gz.age atau .tar.gz.gpg)
 #
 # Enkripsi memakai kunci PUBLIK, jadi server tidak menyimpan kunci pembuka backup:
@@ -43,9 +43,11 @@ tmp="$out.partial"
 trap 'rm -f "$tmp"' EXIT
 # tar keluar dengan kode 1 jika ada file berubah saat dibaca. Itu wajar untuk backup tanpa henti.
 # pipefail dimatikan sementara karena kode keluar tar dan enkripsi diperiksa terpisah.
+# data/admin baru ada setelah panel admin dipasang; lewati bila belum ada
+paths=(.env config data/mail-data data/mail-state data/roundcube data/caddy)
+[[ -d data/admin ]] && paths+=(data/admin)
 set +e
-tar --warning=no-file-changed -czf - \
-  .env config data/mail-data data/mail-state data/roundcube data/caddy | encrypt > "$tmp"
+tar --warning=no-file-changed -czf - "${paths[@]}" | encrypt > "$tmp"
 rc=("${PIPESTATUS[@]}")
 set -e
 if (( rc[0] > 1 || rc[1] != 0 )); then

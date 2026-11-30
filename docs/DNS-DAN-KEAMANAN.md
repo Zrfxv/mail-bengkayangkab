@@ -20,6 +20,7 @@ Ganti `IP_PUBLIK` dengan IP server baru.
 | TXT | mail._domainkey.bengkayangkab.go.id | isi dari kunci publik DKIM (lihat bawah) |
 | TXT | _dmarc.bengkayangkab.go.id | `v=DMARC1; p=none; rua=mailto:postmaster@bengkayangkab.go.id` |
 | A | mta-sts.bengkayangkab.go.id | IP_PUBLIK |
+| A | admin-mail.bengkayangkab.go.id | IP_PUBLIK (panel admin akun, lihat [PANDUAN-DEPLOY.md](PANDUAN-DEPLOY.md#17-panel-admin-akun-email)) |
 | TXT | _mta-sts.bengkayangkab.go.id | `v=STSv1; id=20261129000000` (ubah `id` setiap kebijakan berubah) |
 | TXT | _smtp._tls.bengkayangkab.go.id | `v=TLSRPTv1; rua=mailto:postmaster@bengkayangkab.go.id` |
 | CAA | bengkayangkab.go.id | `0 issue "letsencrypt.org"` (juga `0 iodef "mailto:postmaster@bengkayangkab.go.id"`) |

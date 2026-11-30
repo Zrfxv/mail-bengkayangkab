@@ -233,6 +233,45 @@ Sandbox pengembangan tidak punya Docker yang berfungsi, sehingga hal berikut bel
 
 Yang sudah diuji: Caddyfile (adaptasi dan permintaan nyata dengan Caddy 2.11.9: header, blokir jalur, XFF), semua skrip dengan `bash -n` dan `shellcheck`, alur akun CSV (dengan `docker` dan `openssl` tiruan, hash diverifikasi), backup dan restore terenkripsi `age`, serta penolakan arsip dengan jalur berbahaya.
 
+<!-- panel-admin:mulai -->
+## 8. Panel admin akun email
+
+Panel di `admin/` (hostname `ADMIN_HOSTNAME`) memungkinkan admin email mengelola akun tanpa akses ke server. Bagian ini menjelaskan modelnya. Cara pakai: [MENGELOLA-AKUN.md](MENGELOLA-AKUN.md#10-panel-admin-web).
+
+**Aset yang dilindungi:** hash password semua akun (`postfix-accounts.cf`), kemampuan mereset password akun mana pun (artinya membaca surel akun itu), kuota dan alias, serta rahasia login admin panel (`data/admin/admins.json`).
+
+**Batas kepercayaan:** internet (hanya Caddy yang terbuka) -> Caddy (IP allowlist, CSP, header) -> kontainer `admin-panel` (jaringan `mailnet`, tanpa port dipublikasikan) -> berkas konfigurasi DMS lewat mount. Panel tidak berbicara dengan Docker, Dovecot, atau Postfix. Perubahan sampai ke DMS lewat berkas yang diamati DMS.
+
+**Kompromi mount (hak akses):**
+
+| Mount | Mode | Alasan dan dampak |
+|---|---|---|
+| `./config/dms` ke `/dms` | rw | Perlu menulis `postfix-accounts.cf`, `dovecot-quotas.cf`, `postfix-virtual.cf`. DMS mengharuskan berkas itu di akar folder, dan penulisan atomik butuh rename dalam folder yang sama, jadi seluruh folder harus rw. **Kunci DKIM privat di `config/dms/rspamd/dkim` ikut terjangkau secara teknis.** |
+| `./data/mail-data` ke `/var/mail` | ro | Ukuran per akun. Berkas surel terlihat oleh proses panel, tetapi kode hanya memakai `stat` dan `maildirsize`. |
+| `./data/mail-logs` ke `/var/log/mail` | ro | Login terakhir dari `mail.log`. |
+| `./data/admin` ke `/data` | rw | Akun admin panel dan log audit. |
+
+Alternatif yang ditolak: `docker.sock` (setara root di host, dan memberi kendali atas semua kontainer) serta helper berhak istimewa di sisi DMS (menambah permukaan serangan dan komponen yang harus dirawat). Dengan desain ini, kebocoran panel tidak memberi eksekusi perintah di host atau kontainer lain, tetapi memberi kendali atas akun email, yang tetap berdampak besar.
+
+**Kontrol autentikasi:** password admin di-hash dengan scrypt, 2FA TOTP wajib didaftarkan pada login pertama, sesi di cookie `__Host-sid` (Secure, HttpOnly, SameSite), peran `superadmin` dan `helpdesk`, dan percobaan login dibatasi. Pembatasan IP lewat `ADMIN_ALLOW`.
+
+**CSRF, CSP, dan header:** setiap permintaan POST membawa token CSRF. CSP `default-src 'none'` dengan skrip dan gaya hanya dari `'self'` (tanpa inline), `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `X-Robots-Tag: noindex`, HSTS dari Caddy. Aplikasi hanya memakai pustaka standar Python (tanpa dependensi pihak ketiga yang harus ditambal), tidak memakai `subprocess`, dan `dms_store` hanya membuka tiga berkas dengan nama tetap di `/dms` (tidak ada uji otomatis khusus untuk memastikan hal ini).
+
+**Audit:** login, kegagalan, perubahan akun, kuota, alias, dan pengelolaan admin dicatat di `data/admin/audit.log` tanpa password. Cookie dan header Authorization tidak masuk log Caddy.
+
+**Hardening kontainer:** `read_only`, `tmpfs /tmp`, `cap_drop: ALL`, `no-new-privileges`, bukan root (UID 10001), `mem_limit` 96m, `pids_limit` 64.
+
+**Risiko sisa:**
+
+- Admin panel yang dibobol (password dan TOTP) dapat mereset password akun mana pun dan membaca surelnya lewat webmail. Karena itu 2FA, VPN atau IP allowlist, dan pemantauan log audit dianjurkan.
+- `ADMIN_ALLOW` bawaan terbuka untuk semua IP. Wajib dibatasi di produksi.
+- Folder `config/dms` rw berarti kebocoran panel secara teori dapat membaca atau menimpa berkas lain di sana, termasuk kunci DKIM. Kode tidak melakukannya, tetapi mount tidak dapat mencegahnya.
+- Penulisan bersamaan lewat CLI DMS dan panel tidak dikunci satu sama lain.
+- Hash scrypt dan rahasia TOTP di `data/admin/admins.json` ikut backup (terenkripsi).
+
+**Yang belum diuji untuk panel:** `docker build` dan menjalankan image `python:3.12-alpine3.23` (uji hanya di Python 3.11 lokal), pembacaan berkas akun oleh DMS/Dovecot sungguhan, penguraian `mail.log` DMS sungguhan, tampilan di browser, `docker compose up` (YAML hanya dibaca dengan parser), perilaku `ADMIN_ALLOW` dan `X-Real-IP` pada permintaan nyata (hanya `caddy validate`), penerbitan Let's Encrypt untuk hostname panel, serta pembuatan izin `setfacl`/`chown` oleh `setup.sh` (hanya `bash -n`). Tidak ada uji penetrasi.
+<!-- panel-admin:selesai -->
+
 ## Sumber
 
 Diakses 29 November 2026.
