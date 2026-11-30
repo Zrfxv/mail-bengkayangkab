@@ -2,6 +2,22 @@
 
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/) dan penomoran versi mengikuti [Semantic Versioning](https://semver.org/lang/id/).
 
+## [1.1.3] - 2026-12-04
+
+Backup dan restore yang lengkap sejak 1.1, ditambah panduan pindah server dan ganti IP publik. Pembaruan: `sudo git pull origin main` saja. Tidak ada kontainer yang perlu dibangun ulang, tidak ada perubahan `docker-compose.yml`, `config/`, atau panel.
+
+### Diperbaiki
+
+- **`scripts/backup.sh`** kini memasukkan `data/mailops` (catatan pekerjaan pembersihan dan masa tenggangnya), `data/pensiun`, dan `data/archive` (arsip kotak surel akun terhapus), yang sebelumnya tidak ikut backup. `data/archive` dapat dilewati dengan `BACKUP_INCLUDE_ARCHIVE=0` di `.env` (bawaan `1`). `data/certs`, `data/usage`, `data/mail-logs`, dan `data/holdq` sengaja tidak ikut karena dibuat ulang atau sementara. Antrean Postfix (termasuk antrean tahan) dan state Rspamd sudah ada di `data/mail-state`.
+- Arsip memuat `BACKUP-INFO.txt` (versi, commit git, waktu, host) sebagai entri pertama.
+- **`scripts/restore.sh`** kini memanggil `scripts/fix-permissions.sh` setelah ekstraksi (semua pemilik folder benar, folder yang belum ada dibuat), sehingga bekerja di server baru yang repo-nya baru di-clone dan `data/` belum ada. Ia juga mencetak isi `BACKUP-INFO.txt` dan memperingatkan bila versi backup berbeda dengan `VERSION` repo, menjalankan `scripts/sync-certs.sh` agar `data/certs` terisi sebelum mailserver start (tanpa sertifikat, hanya Caddy, Roundcube, dan panel yang dijalankan), serta kini wajib dijalankan sebagai root. Pemeriksaan jalur dan tautan berbahaya dan konfirmasi `YA` tidak berubah.
+
+### Ditambahkan
+
+- [docs/PINDAH-SERVER.md](docs/PINDAH-SERVER.md) ditulis ulang: isi backup per folder, ukuran, jadwal, restore bertahap (checkout versi yang sama dengan backup, lalu upgrade), pindah ke server baru dari nol, pindah CT dengan vzdump atau PBS, rollback, dan pemecahan masalah. Tautan lama ke berkas ini tetap berlaku.
+- [docs/GANTI-IP-PUBLIK.md](docs/GANTI-IP-PUBLIK.md): panduan mengganti IP publik tanpa memindahkan server (TTL, PTR, blocklist, port forwarding, DNS dan SPF, `ADMIN_ALLOW`, verifikasi, pemanasan reputasi, pemecahan masalah).
+- Uji baru `scripts/tests/test-backup.sh`. `scripts/tests/test-restore.sh` diperluas (server baru tanpa `data/`, versi, `fix-permissions.sh`, sertifikat, penolakan non-root).
+
 ## [1.1.2] - 2026-12-03
 
 Pencarian di halaman Pensiun dan Arsip & pembersihan. Pembaruan: `docker compose up -d --build admin` saja. Caddyfile, mailserver, dan mount tidak berubah (filter log `q` yang sudah ada mencakup halaman baru).
