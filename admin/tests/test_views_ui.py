@@ -41,7 +41,7 @@ class UiMarkupTest(unittest.TestCase):
     def test_repo_version_file_and_compose_mount(self):
         root = os.path.join(os.path.dirname(__file__), "..", "..")
         with open(os.path.join(root, "VERSION")) as fh:
-            self.assertEqual(fh.read().strip(), "1.1.0")
+            self.assertEqual(fh.read().strip(), "1.1.1")
         with open(os.path.join(root, "docker-compose.yml")) as fh:
             self.assertIn("./VERSION:/srv/VERSION:ro", fh.read())
 

@@ -28,6 +28,7 @@ from . import pensiun_export
 from . import employees
 from . import employees_import
 from .employees import EmployeeError, EmployeeStore
+from .deleted import DeletedStore
 from .mailops import MailOps, MailOpsError
 from .autosuspend import AutoSuspend
 from .lastlogin import LastLogin, fmt_epoch
@@ -250,6 +251,7 @@ class App:
         self.holdq = HoldQueue(cfg.holdq_dir)
         self.employees = EmployeeStore(cfg.data_dir)
         self.mailops = MailOps(cfg.mailops_dir, cfg.domain)
+        self.deleted = DeletedStore(cfg.data_dir)
         self.autosuspend = AutoSuspend(cfg, self.store, self.audit, self.holdq)
         self.sessions = Sessions(cfg.idle_timeout, cfg.absolute_timeout)
         self.lock_user = Lockout(path=os.path.join(cfg.data_dir, "lockout-user.json"))
@@ -300,6 +302,7 @@ class App:
             if n % per_export:
                 continue
             self.export_pensiun()
+            self.prune_deleted()
             if time.time() - last >= 86400:
                 last = time.time()
                 self._prune_audit()
@@ -895,6 +898,7 @@ class App:
     # ---- arsip dan pembersihan -------------------------------------------
     @route("GET", "/mailops", "super")
     def mailops_get(self, req, sess, ctx):
+        self.prune_deleted()
         d = {"state": self.mailops.state(), "age": self.mailops.age(), "jobs": self.mailops.jobs(),
              "archives": self.mailops.archives(), "results": self.mailops.results()[:15],
              "purge": self.cfg.purge_enabled, "grace": self.cfg.purge_grace_days, "now": int(time.time())}
@@ -923,15 +927,127 @@ class App:
         self.log(sess, req, "pembersihan_batal", email)
         return self.back(sess, req, "ok", "Permintaan pembatalan pembersihan %s dikirim. Muat ulang halaman beberapa detik lagi." % email, to="/mailops")
 
+    RESTORABLE = ("waiting", "archiving", "failed", "cancelled")
+
+    def restore_check(self, email):
+        """(email, pekerjaan, cuplikan). Lempar StoreError dengan pesan jelas bila akun tidak bisa dipulihkan."""
+        email = (email or "").strip().lower()
+        if not validators.valid_email(email, self.cfg.domain):
+            raise StoreError("Alamat surel tidak valid.")
+        if self.store.has_account(email):
+            raise StoreError("Akun %s sudah ada. Tidak ada yang perlu dipulihkan." % email)
+        job = next((j for j in self.mailops.jobs() if j.email == email), None)
+        if job is None:
+            raise StoreError("Tidak ada pekerjaan pembersihan untuk %s di laporan. Buat akun lewat + Tambah akun." % email)
+        if job.state == "purged":
+            raise StoreError("Data surel %s sudah dibersihkan dan tidak bisa dikembalikan dari panel. Bila ada arsip, pulihkan dari arsip atau cadangan "
+                             "(lihat docs/PENSIUN-DAN-ARSIP.md)." % email)
+        if job.state not in self.RESTORABLE:
+            raise StoreError("Pekerjaan pembersihan %s berstatus %s, tidak bisa dipulihkan dari sini." % (email, job.state))
+        return email, job, self.deleted.get(email)
+
+    @route("GET", "/mailops/restore", "super")
+    def restore_get(self, req, sess, ctx):
+        try:
+            email, job, snap = self.restore_check(req.q("email"))
+        except StoreError as ex:
+            return self.back(sess, req, "err", str(ex), to="/mailops")
+        quota = (snap or {}).get("quota_mb")
+        return Response(200, views.restore_page(ctx, {"email": email, "job": job, "has_snap": snap is not None, "emp": (snap or {}).get("employee") or {},
+                                                      "quota": self.store.default_quota_mb if quota is None else quota}))
+
+    @route("POST", "/mailops/restore", "super")
+    def restore_post(self, req, sess, ctx):
+        raw = req.f("email").strip().lower()
+        to = "/mailops/restore?email=" + quote(raw)
+        try:
+            email, job, snap = self.restore_check(raw)
+        except StoreError as ex:
+            self.log(sess, req, "pulihkan_akun", raw[:64], "gagal")
+            return self.back(sess, req, "err", str(ex), to="/mailops")
+        try:
+            mb = self.parse_quota(req.f("quota_mb"), req.f("quota_unit", "mb"))
+            pw, show = self.pick_password(req, email.split("@")[0])
+        except StoreError as ex:
+            self.log(sess, req, "pulihkan_akun", email, "gagal")
+            return self.back(sess, req, "err", str(ex), to=to)
+        warns = []
+        # Batalkan pembersihan lebih dulu. Pekerja tetap memeriksa ulang akun di bawah kunci tepat sebelum menghapus,
+        # jadi akun yang dibuat ulang selalu menang walau permintaan ini terlambat dibaca.
+        try:
+            self.mailops.submit_cancel(email)
+        except MailOpsError:
+            warns.append("Permintaan pembatalan pembersihan gagal dikirim, tetapi akun yang sudah ada mencegah penghapusan data.")
+        try:
+            self.store.add_account(email, sha512crypt.hash_password(pw), mb)
+        except StoreError as ex:
+            self.log(sess, req, "pulihkan_akun", email, "gagal")
+            return self.back(sess, req, "err", str(ex), to=to)
+        emp_note = "tanpa data pegawai"
+        if snap is None:
+            emp_text = "Cuplikan data pegawai tidak ada (akun dihapus sebelum versi 1.1.1), jadi data pegawai perlu diisi ulang lewat tombol Kelola."
+        elif snap.get("employee"):
+            try:
+                self.employees.restore(email, snap["employee"])
+                emp_note = "data pegawai dipulihkan"
+                emp_text = "Data pegawai dipulihkan."
+            except (EmployeeError, OSError):
+                emp_text = "Data pegawai belum bisa dipulihkan (employees.json bermasalah), isi lewat tombol Kelola."
+        else:
+            emp_text = "Akun ini tidak punya data pegawai."
+        for key, setter in (("send", self.store.set_send), ("receive", self.store.set_receive)):
+            if (snap or {}).get(key) in ("suspend", "hold"):
+                try:
+                    setter(email, snap[key])
+                except StoreError:
+                    pass
+        if (snap or {}).get("login") == "suspend":
+            self.store.set_disabled(email, True)
+        self.log(sess, req, "pulihkan_akun", "%s kuota=%s, %s" % (email, self.store.format_quota(mb), emp_note))
+        self.deleted.remove(email)
+        self.export_pensiun()
+        text = "Akun %s dipulihkan. Surel lama akan muncul kembali di kotak surelnya setelah masuk. %s" % (email, emp_text)
+        if (snap or {}).get("login") == "suspend" or (snap or {}).get("send") in ("suspend", "hold") or (snap or {}).get("receive") == "suspend":
+            text += " Pembatasan sebelumnya ikut dipulihkan, periksa di bagian Pembatasan."
+        for w in warns:
+            sess.flash.append(("err", w, None))
+        return self.back(sess, req, "ok", text, pw if show else None, "/account?email=" + quote(email))
+
     def grace_text(self):
         d = self.cfg.purge_grace_days
         return "setelah masa tenggang %d hari" % d if d else "segera"
 
-    def finish_delete(self, sess, req, emails, archive):
+    def snapshot_account(self, email):
+        """Cuplikan akun SEBELUM dihapus: kuota, pembatasan, dan data pegawai (untuk tombol Pulihkan akun)."""
+        rs = self.store.get_restrictions(email)
+        try:
+            emp = self.employees.get(email)
+        except EmployeeError:
+            emp = None
+        return {"deleted_at": int(time.time()), "quota_mb": self.store.quota_mb(email), "send": rs["send"], "receive": rs["receive"],
+                "login": "suspend" if dict(self.store.list_accounts()).get(email) else "allow", "employee": emp}
+
+    def prune_deleted(self, now=None):
+        """Buang cuplikan akun yang pekerjaan pembersihannya sudah selesai. Hanya bila laporan pekerja segar."""
+        now = time.time() if now is None else now
+        try:
+            if self.mailops.state(now) != "ok":
+                return []
+            jobs = {j.email: j.state for j in self.mailops.jobs()}
+            return self.deleted.prune(jobs, self.store.has_account, now)
+        except OSError:
+            return []
+
+    def finish_delete(self, sess, req, emails, archive, snaps=None):
         """Setelah akun terhapus: hapus data pegawai, kirim permintaan arsip/pembersihan (design.md bagian 5).
         Akun sudah terhapus lebih dulu; kegagalan kirim hanya memberi peringatan. Mengembalikan (jenis flash, teks)."""
         failed, emp_fail = [], False
         for em in emails:
+            if snaps and em in snaps and (self.cfg.purge_enabled or archive):
+                try:
+                    self.deleted.put(em, snaps[em])
+                except OSError:
+                    pass   # tanpa cuplikan, tombol Pulihkan tetap jalan tetapi tanpa data pegawai
             try:
                 if self.employees.delete(em):
                     self.log(sess, req, "hapus_pegawai", em)
@@ -982,10 +1098,11 @@ class App:
         archive = req.f("archive") == "1"
         if req.f("confirm") != "ya":
             return Response(200, views.bulk_confirm_page(ctx, emails, self.delete_info()))
+        snaps = {em: self.snapshot_account(em) for em in emails}
         for em in emails:
             self.store.delete_account(em)
             self.log(sess, req, "hapus_akun", em + (" arsip" if archive else ""))
-        kind, text = self.finish_delete(sess, req, emails, archive)
+        kind, text = self.finish_delete(sess, req, emails, archive, snaps)
         return self.back(sess, req, kind, text, to="/accounts")
 
     def delete_info(self):
@@ -1219,9 +1336,10 @@ class App:
         if req.f("confirm").strip().lower() != email:
             return self.back(sess, req, "err", "Konfirmasi tidak cocok. Akun tidak dihapus.", to="/account?email=" + quote(email))
         archive = req.f("archive") == "1"
+        snaps = {email: self.snapshot_account(email)}
         self.store.delete_account(email)
         self.log(sess, req, "hapus_akun", email + (" arsip" if archive else ""))
-        kind, text = self.finish_delete(sess, req, [email], archive)
+        kind, text = self.finish_delete(sess, req, [email], archive, snaps)
         return self.back(sess, req, kind, text, to="/accounts")
 
     # ---- alias -----------------------------------------------------

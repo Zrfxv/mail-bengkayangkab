@@ -2,6 +2,15 @@
 
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/) dan penomoran versi mengikuti [Semantic Versioning](https://semver.org/lang/id/).
 
+## [1.1.1] - 2026-12-02
+
+Tombol **Pulihkan akun**. Pembaruan: `docker compose up -d --build admin` saja. Mailserver dan mount tidak berubah.
+
+### Ditambahkan
+
+- Tombol **Pulihkan akun** (superadmin) di halaman Arsip & pembersihan untuk pekerjaan berstatus menunggu, mengarsipkan, gagal, atau dibatalkan. Membuat ulang akun dengan alamat yang sama (kata sandi baru atau acak sekali tampil, kuota dari cuplikan), membatalkan pembersihan, dan mengembalikan data pegawai, kuota, serta pembatasan. Ditolak bila alamat sudah ada atau data sudah dibersihkan. Audit `pulihkan_akun` tanpa NIP.
+- Cuplikan akun saat dihapus di `data/admin/deleted-accounts.json` (0600, tulis atomik di bawah flock), dibuang otomatis setelah pekerjaan `purged` atau `recreated`. Akun yang dihapus di 1.1.0 tidak punya cuplikan dan dipulihkan tanpa data pegawai.
+
 ## [1.1.0] - 2026-12-01
 
 Data pegawai dan pensiun, filter akun Tidak aktif, arsip opsional, dan pembersihan nyata kotak surel akun yang dihapus. Dokumentasi lengkap, sumber BUP, dan hal yang belum terverifikasi: [docs/PENSIUN-DAN-ARSIP.md](docs/PENSIUN-DAN-ARSIP.md). Petunjuk pembaruan dari 1.0.0: [migrasi ke 1.1.0](docs/PANDUAN-DEPLOY.md#migrasi-ke-110).

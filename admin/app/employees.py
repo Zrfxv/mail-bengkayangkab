@@ -358,6 +358,16 @@ class EmployeeStore:
             self._save(db)
             return True
 
+    def restore(self, email, rec):
+        """Tulis kembali catatan apa adanya (pemulihan akun terhapus). Tidak menimpa catatan yang sudah ada. True bila ditulis."""
+        with self._locked():
+            db = self._load()
+            if email in db or not isinstance(rec, dict):
+                return False
+            db[email] = {k: v for k, v in rec.items() if isinstance(k, str)}
+            self._save(db)
+            return True
+
     def bulk_set(self, rows, who, cats, today=None, skip_errors=False, now=None):
         """rows: [(no_baris, email, fields)]. Atomik: bila ada galat dan tidak skip_errors, tidak ada yang ditulis.
         Mengembalikan (jumlah_diterapkan, [(no_baris, pesan)])."""
