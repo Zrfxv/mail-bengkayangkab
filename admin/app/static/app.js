@@ -124,6 +124,48 @@
     }
   });
   Array.prototype.forEach.call(document.querySelectorAll("[data-quota-unit]"), syncQuota);
+  // ---- data pegawai: kemudahan isian (server tetap memvalidasi) ----
+  function birthFromNip(nip) {
+    if (!/^[0-9]{18}$/.test(nip)) { return ""; }
+    var y = parseInt(nip.slice(0, 4), 10), m = parseInt(nip.slice(4, 6), 10), d = parseInt(nip.slice(6, 8), 10);
+    var dt = new Date(Date.UTC(y, m - 1, d));
+    if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) { return ""; }
+    return nip.slice(0, 4) + "-" + nip.slice(4, 6) + "-" + nip.slice(6, 8);
+  }
+  window.__panelEmp = { birthFromNip: birthFromNip };
+  document.addEventListener("input", function (ev) {
+    var t = ev.target;
+    if (!t.matches || !t.matches("[data-nip]")) { return; }
+    var form = t.closest("form");
+    var birth = form && form.querySelector("[data-birth]");
+    var b = birthFromNip(t.value.trim());
+    if (birth && b) { birth.value = b; }
+  });
+  function syncEmp(form) {
+    var jenis = form.querySelector("[data-jenis]");
+    var wrap = form.querySelector("[data-kontrak-wrap]");
+    if (jenis && wrap) {
+      var show = jenis.value === "pppk" || jenis.value === "nonasn";
+      wrap.hidden = !show;
+      var k = wrap.querySelector("[data-kontrak]");
+      if (k) { k.disabled = !show; }
+    }
+    var tog = form.querySelector("[data-bup-toggle]");
+    var bw = form.querySelector("[data-bup-wrap]");
+    var kat = form.querySelector("[data-kategori]");
+    var bup = form.querySelector("[data-bup]");
+    if (tog && bw) {
+      if (kat && kat.value === "lainnya") { tog.checked = true; }
+      if (bup && bup.value) { tog.checked = true; }
+      bw.hidden = !tog.checked;
+      if (bup) { bup.disabled = !tog.checked; }
+    }
+  }
+  document.addEventListener("change", function (ev) {
+    var form = ev.target.closest && ev.target.closest("form");
+    if (form && ev.target.matches("[data-jenis], [data-kategori], [data-bup-toggle]")) { syncEmp(form); }
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-jenis]"), function (el) { syncEmp(el.closest("form")); });
   // ---- laci menu di layar sempit ----
   var navBtn = document.querySelector("[data-nav-toggle]");
   var navDrawer = document.querySelector("[data-nav-drawer]");
