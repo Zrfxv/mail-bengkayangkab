@@ -128,8 +128,11 @@ progress.bar.crit::-moz-progress-bar { background: var(--crit); }
   .tbl, .tbl tbody, .tbl tr, .tbl td { display: block; width: 100%; }
   .tbl thead { display: none; }
   .tbl tr { border-top: 1px solid var(--border); padding: 8px 4px; }
-  .tbl td { border: 0; padding: 3px 10px; }
+  .tbl td { border: 0; padding: 3px 10px; overflow-wrap: anywhere; }
   .tbl td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); font-size: 13px; }
+  /* log audit berisi ratusan baris: kolom pendek disusun mengalir agar satu entri hanya 2 sampai 3 baris */
+  .tbl.audit td { display: inline-block; width: auto; padding: 2px 10px; }
+  .tbl.audit td[data-label="Target"] { display: block; }
 }
 @media (max-width: 720px) {
   .container { padding: 0 12px; }
@@ -190,6 +193,7 @@ ul.plain { list-style: none; padding: 0; margin: 0 0 8px; }
 @media (max-width: 720px) {
   .head { flex-wrap: wrap; justify-content: space-between; gap: 0 12px; }
   .brand { min-width: 0; flex: 1 1 0; }
+  .head > .grow { display: none; }
   .brand span { min-width: 0; font-size: 15px; }
   .logo { height: 40px; }
   .js .navtoggle { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 44px; height: 44px;

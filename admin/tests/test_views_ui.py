@@ -13,6 +13,10 @@ class UiMarkupTest(unittest.TestCase):
         self.assertIn('data-nav-toggle aria-expanded="false" aria-controls="navdrawer"', html)
         self.assertIn('id="navdrawer"', html)
         self.assertNotIn("<script>", html)
+        # Sebelum masuk hanya ada tombol Tema: tanpa hamburger dan laci
+        out = views.page("T", "", {"flash": []})
+        self.assertNotIn("data-nav-toggle", out)
+        self.assertIn("data-theme-toggle", out)
 
     def test_restriction_cards_keep_field_names(self):
         ctx = {"user": "a", "role": "superadmin", "csrf": "x", "flash": []}

@@ -93,9 +93,11 @@ def page(title, body, ctx, active="", actions="", center=False):
     else:
         nav = '<span class="grow"></span>' + THEME_BTN
     # Laci menu: di layar sempit tombol hamburger membuka laci (app.js). Tanpa JS semua tautan tetap terlihat.
-    nav = ('<button type="button" class="navtoggle" data-nav-toggle aria-expanded="false" aria-controls="navdrawer" '
-           'aria-label="Buka menu"><span class="bars" aria-hidden="true"></span></button>'
-           '<div class="drawer" id="navdrawer" data-nav-drawer>%s</div>') % nav
+    # Sebelum masuk hanya ada tombol Tema, jadi tidak perlu laci.
+    if ctx.get("user"):
+        nav = ('<button type="button" class="navtoggle" data-nav-toggle aria-expanded="false" aria-controls="navdrawer" '
+               'aria-label="Buka menu"><span class="bars" aria-hidden="true"></span></button>'
+               '<div class="drawer" id="navdrawer" data-nav-drawer>%s</div>') % nav
     flash = ""
     for i, (kind, text, secret) in enumerate(ctx.get("flash", [])):
         sec = ""
@@ -473,7 +475,7 @@ def audit_page(ctx, entries):
     rows = "".join('<tr><td data-label="Waktu">%s</td><td data-label="Admin">%s</td><td data-label="IP">%s</td><td data-label="Aksi">%s</td>'
                    '<td data-label="Target">%s</td><td data-label="Hasil">%s</td></tr>' % tuple(
                        e(x.get(k, "")) for k in ("ts", "admin", "ip", "action", "target", "result")) for x in entries)
-    body = ('<table class="tbl"><thead><tr><th>Waktu</th><th>Admin</th><th>IP</th><th>Aksi</th><th>Target</th><th>Hasil</th></tr></thead><tbody>%s</tbody></table>'
+    body = ('<table class="tbl audit"><thead><tr><th>Waktu</th><th>Admin</th><th>IP</th><th>Aksi</th><th>Target</th><th>Hasil</th></tr></thead><tbody>%s</tbody></table>'
             % (rows or '<tr><td colspan="6" class="muted">Kosong.</td></tr>'))
     return page("Log audit", body, ctx, "/audit")
 
