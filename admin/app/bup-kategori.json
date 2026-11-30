@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "diperiksa": "2026-11-30",
+  "sumber": [
+    {"nama": "UU 20/2023 tentang Aparatur Sipil Negara, Pasal 55 (BUP jabatan) dan Pasal 75 (peraturan pelaksana UU 5/2014 tetap berlaku sepanjang tidak bertentangan)", "url": "https://jdih.kemenkeu.go.id/dok/uu-20-tahun-2023"},
+    {"nama": "PP 11/2017 tentang Manajemen PNS, Pasal 239 (BUP) dan Pasal 240 (JF yang diatur undang-undang), Pasal 283 (acuan akhir bulan tercapainya BUP), Pasal 354 sampai 356 (peralihan)", "url": "https://jdih.kemenkeu.go.id/fullText/2017/11TAHUN2017PP.pdf"},
+    {"nama": "PP 17/2020 perubahan PP 11/2017: tidak mengubah Pasal 239 dan 240 (hanya Pasal 349 ayat 2 dan 3 untuk PNS yang menjadi pejabat negara)", "url": "https://jdih.kemenkeu.go.id/fullText/2020/17TAHUN2020PP.pdf"},
+    {"nama": "UU 14/2005 tentang Guru dan Dosen, Pasal 67 ayat 4 dan 5 (dosen)", "url": "https://jdih.kemenkeu.go.id/api/download/fulltext/2005/14TAHUN2005UU.htm"}
+  ],
+  "konvensi": "Tanggal pensiun bawaan panel = hari terakhir bulan ketika usia BUP tercapai (PP 11/2017 Pasal 283 memakai ungkapan 'terhitung sejak akhir bulan ... mencapai Batas Usia Pensiun'). Pasal yang menyebut secara tegas tanggal 1 bulan berikutnya sebagai mulai pensiun tidak ditemukan di teks PP 11/2017; itu praktik BKN dan tetap perlu dicek ke surat keputusan pensiun pegawai. Aturan khusus pegawai yang lahir tanggal 1 tidak diterapkan.",
+  "kategori": [
+    {
+      "id": "administrasi",
+      "label": "Pejabat Administrasi (administrator, pengawas, pelaksana)",
+      "bup": 58,
+      "dasar": "UU 20/2023 Pasal 55 huruf a angka 2 dan huruf b angka 2: 58 tahun bagi pejabat administrator, pejabat pengawas, dan pejabat pelaksana. PP 11/2017 Pasal 239 ayat 2 huruf a: 58 tahun bagi pejabat administrasi.",
+      "catatan": ""
+    },
+    {
+      "id": "pimpinan_tinggi",
+      "label": "Pejabat Pimpinan Tinggi",
+      "bup": 60,
+      "dasar": "UU 20/2023 Pasal 55 huruf a angka 1: 60 tahun bagi pejabat pimpinan tinggi utama, madya, dan pratama. PP 11/2017 Pasal 239 ayat 2 huruf b.",
+      "catatan": ""
+    },
+    {
+      "id": "fungsional_ahli_pertama",
+      "label": "Pejabat Fungsional Ahli Pertama",
+      "bup": 58,
+      "dasar": "PP 11/2017 Pasal 239 ayat 2 huruf a: 58 tahun bagi pejabat fungsional ahli pertama. UU 20/2023 Pasal 55 huruf b angka 1 menyerahkan BUP fungsional kepada peraturan perundang-undangan.",
+      "catatan": "Pasal 355 PP 11/2017: PNS yang saat PP berlaku sudah berusia di atas 58 dan BUP-nya 60 tetap 60. Gunakan BUP manual bila berlaku."
+    },
+    {
+      "id": "fungsional_ahli_muda",
+      "label": "Pejabat Fungsional Ahli Muda",
+      "bup": 58,
+      "dasar": "PP 11/2017 Pasal 239 ayat 2 huruf a: 58 tahun bagi pejabat fungsional ahli muda.",
+      "catatan": "Lihat catatan peralihan Pasal 355 PP 11/2017 pada Ahli Pertama."
+    },
+    {
+      "id": "fungsional_keterampilan",
+      "label": "Pejabat Fungsional Keterampilan (termasuk penyelia)",
+      "bup": 58,
+      "dasar": "PP 11/2017 Pasal 239 ayat 2 huruf a: 58 tahun bagi pejabat fungsional keterampilan. Pasal 355 dan 356 menyebut JF penyelia 58 tahun.",
+      "catatan": ""
+    },
+    {
+      "id": "fungsional_ahli_madya",
+      "label": "Pejabat Fungsional Ahli Madya",
+      "bup": 60,
+      "dasar": "PP 11/2017 Pasal 239 ayat 2 huruf b: 60 tahun bagi pejabat fungsional madya.",
+      "catatan": "Pasal 354 PP 11/2017: PNS JF ahli madya berusia di atas 60 yang BUP-nya semula 65 tetap 65. Gunakan BUP manual bila berlaku."
+    },
+    {
+      "id": "fungsional_ahli_utama",
+      "label": "Pejabat Fungsional Ahli Utama",
+      "bup": 65,
+      "dasar": "PP 11/2017 Pasal 239 ayat 2 huruf c: 65 tahun bagi PNS yang memangku jabatan fungsional ahli utama.",
+      "catatan": ""
+    },
+    {
+      "id": "dosen",
+      "label": "Dosen",
+      "bup": 65,
+      "dasar": "UU 14/2005 Pasal 67 ayat 4: pemberhentian dosen karena batas usia pensiun dilakukan pada usia 65 tahun. PP 11/2017 Pasal 240 mengikuti BUP dalam undang-undang.",
+      "catatan": "Pasal 67 ayat 5: profesor yang berprestasi dapat diperpanjang sampai 70 tahun. Perpanjangan ditetapkan per orang, isi BUP manual 70 bila sudah ditetapkan."
+    },
+    {
+      "id": "lainnya",
+      "label": "Lainnya (isi BUP manual)",
+      "bup": null,
+      "dasar": "Tidak ada BUP bawaan. Dipakai untuk jabatan yang diatur undang-undang sektoral (mis. hakim, jaksa, guru dengan ketentuan khusus) yang belum diverifikasi di panel ini. Wajib mengisi BUP manual.",
+      "catatan": "Rujuk peraturan yang berlaku bagi jabatan tersebut atau surat keputusan kepegawaian.",
+      "verifikasi": true
+    }
+  ]
+}
