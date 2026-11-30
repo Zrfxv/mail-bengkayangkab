@@ -236,10 +236,29 @@ Pendaftaran 2FA (TOTP) hanya dapat dimulai dengan **token pendaftaran** sekali p
 Reset darurat lewat server (butuh kontainer `admin-panel` berjalan; bila belum, ganti `exec` dengan `run --rm`):
 
 ```
-docker compose exec admin python -m app.cli reset-2fa NAMA
+sudo docker compose exec admin python -m app.cli reset-2fa NAMA
 ```
 
 Perintah ini mencetak token pendaftaran baru sekali saja. Sesi yang sedang berjalan otomatis berhenti pada permintaan berikutnya, tanpa memulai ulang kontainer. Daftar admin: `docker compose exec admin python -m app.cli list-admins`.
+
+### Tanya jawab: ganti 2FA, 2FA hilang, dan perangkat tepercaya
+
+**Apakah mengganti 2FA sendiri harus login dulu?** Ya. **Ganti 2FA saya** ada di menu pengguna (nama di kanan atas), jadi admin harus sudah masuk. Di halaman itu admin mengisi password dan kode 2FA saat ini (atau satu kode pemulihan), lalu memindai QR baru.
+
+**Bagaimana bila admin tidak punya perangkat 2FA saat login (ponsel hilang atau rusak)?** Pilih sesuai keadaan:
+
+1. Punya kode pemulihan: di halaman login, isi kode pemulihan (10 karakter, mis. `ABCDE-FGHJK`) di kolom kode 2FA sebagai ganti kode 6 digit. Tiap kode hanya sekali pakai. Setelah masuk, buka **Ganti 2FA saya** (kode pemulihan juga diterima di sana), daftarkan perangkat baru, dan simpan 10 kode pemulihan baru.
+2. Tidak punya kode pemulihan juga: superadmin membuka **Kelola admin**, menekan **Reset 2FA** pada baris admin itu, lalu menyerahkan token pendaftaran baru (24 jam, sekali pakai). Admin mendaftar ulang dengan QR lewat bagian "Pertama kali masuk?" di halaman login.
+3. Tidak ada superadmin yang bisa masuk: orang dengan akses server menjalankan `sudo docker compose exec admin python -m app.cli reset-2fa NAMA`, yang mencetak token pendaftaran baru.
+
+**Bisakah ada pilihan "percayai perangkat ini 30 hari" supaya tidak selalu memasukkan kode 2FA?** Bisa, dan sifatnya pilihan. Di halaman login ada kotak **Percayai perangkat ini selama 30 hari**. Bila dicentang saat masuk dengan password dan kode 2FA yang benar, peramban itu menyimpan cookie `__Host-trust`. Pada login berikutnya dari peramban yang sama, kolom kode 2FA boleh dikosongkan, tetapi **kata sandi tetap selalu diminta**. Aturannya:
+
+- Masa berlaku diatur `ADMIN_TRUST_DAYS` di `.env` (bawaan 30). Isi `0` untuk mematikan fitur ini sama sekali (kotak hilang dan cookie lama tidak berlaku). Setelah mengubahnya, jalankan `sudo docker compose up -d admin`.
+- Semua perangkat tepercaya admin dicabut otomatis bila kata sandinya diganti, 2FA-nya direset atau diganti, atau kode pemulihannya dibuat ulang.
+- Admin melihat dan mencabut perangkatnya sendiri (satu per satu atau **Cabut semua**) di menu pengguna > **Perangkat tepercaya**. Superadmin dapat mencabut semua perangkat tepercaya admin lain lewat tombol **Cabut perangkat tepercaya** di **Kelola admin**. Helpdesk tidak dapat mencabut perangkat admin lain.
+- Satu admin paling banyak 10 perangkat tepercaya, yang tertua dihapus bila lebih.
+- Penguncian login per akun dan per IP tetap berlaku. Pemberian, pemakaian, dan pencabutan dicatat di audit (`trust_diberikan`, `trust_dipakai`, `trust_dicabut`), tanpa token.
+- **Risiko:** siapa pun yang memegang profil peramban itu **dan** mengetahui password dapat masuk tanpa 2FA sampai 30 hari. Jangan dicentang di komputer bersama atau komputer umum, dan cabut perangkat bila laptop hilang.
 
 ### Tugas harian di panel
 

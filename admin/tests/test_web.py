@@ -26,11 +26,12 @@ class Client:
     def __init__(self, port):
         self.port = port
         self.cookie = ""
+        self.trust = ""     # cookie perangkat tepercaya (tahan setelah keluar)
         self.csrf = ""
 
     def req(self, method, path, form=None, headers=None, raw=None):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
-        h = {"Cookie": self.cookie} if self.cookie else {}
+        h = {"Cookie": "; ".join(x for x in (self.cookie, self.trust) if x)} if (self.cookie or self.trust) else {}
         h.update(headers or {})
         body = None
         if form is not None:
@@ -44,7 +45,10 @@ class Client:
         for k, v in r.getheaders():
             if k.lower() == "set-cookie":
                 pair = v.split(";")[0]
-                self.cookie = "" if pair.endswith("=") else pair
+                if pair.split("=")[0].endswith("trust"):
+                    self.trust = "" if pair.endswith("=") else pair
+                else:
+                    self.cookie = "" if pair.endswith("=") else pair
         m = re.search(r'name="csrf" value="([^"]+)"', data)
         if m:
             self.csrf = m.group(1)
@@ -874,6 +878,205 @@ class WebTest(unittest.TestCase):
         self.assertEqual(d.post("/login", username="sari", password=HELP_PW, code=old[0])[0], 401)
 
 
+
+
+class TrustTest(WebTest):
+    """Perangkat tepercaya. Mewarisi WebTest agar helper dipakai bersama; test induk dijalankan oleh kelasnya sendiri."""
+    UA = "Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0"
+
+    def trusted_login(self, name, pw, tick=True):
+        """Daftarkan 2FA, lalu login dengan TOTP (dan centang) bagi klien baru. Kembalikan klien dengan cookie tepercaya."""
+        self.login(name, pw)
+        c = self.client()
+        c.req("GET", "/login")
+        code = auth.totp_now(self.app.admins.get(name)["totp"], time.time() + 30)
+        form = {"username": name, "password": pw, "code": code}
+        if tick:
+            form["trust"] = "1"
+        st, h, _ = c.req("POST", "/login", {**form, "csrf": c.csrf}, headers={"User-Agent": self.UA})
+        self.assertEqual((st, h["location"]), (303, "/"))
+        return c
+
+    def fresh_login(self, c, name, pw, code=""):
+        c.cookie = ""
+        c.req("GET", "/login")
+        return c.post("/login", username=name, password=pw, code=code)
+
+    def test_checkbox_visible_and_disabled(self):
+        self.assertIn("Percayai perangkat ini selama 30 hari", self.client().req("GET", "/login")[2])
+        self.app.cfg.trust_days = 0
+        self.assertNotIn("Percayai perangkat", self.client().req("GET", "/login")[2])
+
+    def test_cookie_attributes_and_token_stored_hashed(self):
+        self.login("sari", HELP_PW)
+        c = self.client()
+        c.req("GET", "/login")
+        code = auth.totp_now(self.app.admins.get("sari")["totp"], time.time() + 30)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port)
+        conn.request("POST", "/login", urlencode({"username": "sari", "password": HELP_PW, "code": code, "trust": "1", "csrf": c.csrf}),
+                     {"Cookie": c.cookie, "Content-Type": "application/x-www-form-urlencoded", "User-Agent": self.UA})
+        r = conn.getresponse()
+        cookies = [v for k, v in r.getheaders() if k.lower() == "set-cookie"]
+        trust = [v for v in cookies if v.startswith("__Host-trust=")][0]
+        for part in ("Secure", "HttpOnly", "SameSite=Strict", "Path=/", "Max-Age=2592000"):
+            self.assertIn(part, trust)
+        self.assertNotIn("Domain", trust)
+        token = trust.split(";")[0].split("=", 1)[1]
+        raw = open(os.path.join(self.cfg.data_dir, "trusted-devices.json")).read()
+        self.assertNotIn(token, raw)
+        self.assertIn("Firefox di Linux", raw)
+        self.assertNotIn(token, open(os.path.join(self.cfg.data_dir, "audit.log")).read())
+        self.assertIn("trust_diberikan", open(os.path.join(self.cfg.data_dir, "audit.log")).read())
+
+    def test_no_cookie_without_tick(self):
+        c = self.trusted_login("sari", HELP_PW, tick=False)
+        self.assertEqual(c.trust, "")
+        self.assertEqual(self.app.trust.list("sari"), [])
+
+    def test_trusted_skips_totp_only_with_password(self):
+        c = self.trusted_login("sari", HELP_PW)
+        st, h, _ = self.fresh_login(c, "sari", HELP_PW)
+        self.assertEqual((st, h["location"]), (303, "/"))
+        self.assertIn("trust_dipakai", open(os.path.join(self.cfg.data_dir, "audit.log")).read())
+        self.assertEqual(self.fresh_login(c, "sari", "salah-salah-12")[0], 401)
+        # tanpa cookie, kode kosong tetap gagal
+        d = self.client()
+        self.assertEqual(self.fresh_login(d, "sari", HELP_PW)[0], 401)
+
+    def test_wrong_totp_with_cookie_still_fails(self):
+        c = self.trusted_login("sari", HELP_PW)
+        self.assertEqual(self.fresh_login(c, "sari", HELP_PW, "000000")[0], 401)
+
+    def test_failures_with_cookie_count_toward_lockout(self):
+        c = self.trusted_login("sari", HELP_PW)
+        for _ in range(6):
+            self.fresh_login(c, "sari", "salah-salah-12")
+        self.assertEqual(self.fresh_login(c, "sari", HELP_PW)[0], 429)
+
+    def test_expired_token_fails(self):
+        c = self.trusted_login("sari", HELP_PW)
+        path = os.path.join(self.cfg.data_dir, "trusted-devices.json")
+        import json
+        d = json.load(open(path))
+        for v in d.values():
+            v["exp"] = int(time.time()) - 1
+        json.dump(d, open(path, "w"))
+        self.assertEqual(self.fresh_login(c, "sari", HELP_PW)[0], 401)
+
+    def test_other_admins_token_unusable(self):
+        c = self.trusted_login("sari", HELP_PW)
+        self.login("budi", SUPER_PW)
+        self.assertEqual(self.fresh_login(c, "budi", SUPER_PW)[0], 401)
+
+    def test_disabled_ignores_existing_cookie(self):
+        c = self.trusted_login("sari", HELP_PW)
+        self.app.cfg.trust_days = 0
+        self.app.trust.days = 0
+        self.assertEqual(self.fresh_login(c, "sari", HELP_PW)[0], 401)
+
+    def test_invalidated_on_password_change(self):
+        c = self.trusted_login("sari", HELP_PW)
+        e = self.client()
+        e.cookie = ""
+        self.app.admins.change_password("sari", HELP_PW, "Gajah-Merah-Besar-31")
+        self.assertEqual(self.fresh_login(c, "sari", "Gajah-Merah-Besar-31")[0], 401)
+
+    def test_invalidated_on_password_change_via_ui(self):
+        c = self.trusted_login("sari", HELP_PW)
+        s = self.client()
+        s.cookie = c.cookie
+        s.trust = c.trust
+        s.req("GET", "/password")
+        s.post("/password", old=HELP_PW, new="Gajah-Merah-Besar-31", new2="Gajah-Merah-Besar-31")
+        self.assertEqual(self.app.trust.list("sari"), [])
+        self.assertIn("trust_dicabut", open(os.path.join(self.cfg.data_dir, "audit.log")).read())
+
+    def test_invalidated_on_2fa_reset(self):
+        c = self.trusted_login("sari", HELP_PW)
+        b = self.login("budi", SUPER_PW)
+        b.req("GET", "/admins")
+        b.post("/admins/reset-totp", name="sari")
+        self.assertEqual(self.app.trust.list("sari"), [])
+        self.assertEqual(self.fresh_login(c, "sari", HELP_PW)[0], 401)
+
+    def test_invalidated_on_cli_style_reset(self):
+        c = self.trusted_login("sari", HELP_PW)
+        self.app.admins.reset_totp("sari")   # generasi naik, catatan lama tidak berlaku walau berkas tidak dibersihkan
+        self.assertEqual(self.fresh_login(c, "sari", HELP_PW)[0], 401)
+
+    def test_invalidated_on_2fa_change(self):
+        c = self.trusted_login("sari", HELP_PW)
+        s = self.client()
+        s.cookie, s.trust = c.cookie, c.trust
+        s.req("GET", "/2fa/change")
+        self.assertEqual(s.post("/2fa/change", password=HELP_PW, code=self.last_recovery[0])[0], 303)
+        s.req("GET", "/2fa/change/confirm")
+        new = auth.totp_now(self.app.admins.pending_secret("sari"))
+        self.assertEqual(s.post("/2fa/change/confirm", code=new)[0], 200)
+        self.assertEqual(self.app.trust.list("sari"), [])
+        self.assertEqual(self.fresh_login(c, "sari", HELP_PW)[0], 401)
+
+    def test_invalidated_on_recovery_regeneration(self):
+        c = self.trusted_login("sari", HELP_PW)
+        s = self.client()
+        s.cookie, s.trust = c.cookie, c.trust
+        s.req("GET", "/recovery")
+        self.assertEqual(s.post("/recovery", password=HELP_PW)[0], 200)
+        self.assertEqual(self.app.trust.list("sari"), [])
+        self.assertEqual(self.fresh_login(c, "sari", HELP_PW)[0], 401)
+
+    def test_list_and_revoke_own(self):
+        c = self.trusted_login("sari", HELP_PW)
+        body = c.req("GET", "/devices")[2]
+        self.assertIn("Firefox di Linux", body)
+        self.assertIn("perangkat ini", body)
+        dev = self.app.trust.list("sari")[0]["id"]
+        self.assertEqual(c.post("/devices/revoke", id=dev)[0], 303)
+        self.assertEqual(self.fresh_login(c, "sari", HELP_PW)[0], 401)
+
+    def test_cannot_revoke_others_device(self):
+        self.trusted_login("sari", HELP_PW)
+        dev = self.app.trust.list("sari")[0]["id"]
+        b = self.login("budi", SUPER_PW)
+        b.req("GET", "/devices")
+        b.post("/devices/revoke", id=dev)
+        self.assertEqual(len(self.app.trust.list("sari")), 1)
+
+    def test_revoke_all_own(self):
+        c = self.trusted_login("sari", HELP_PW)
+        c.req("GET", "/devices")
+        self.assertEqual(c.post("/devices/revoke-all")[0], 303)
+        self.assertEqual(self.app.trust.list("sari"), [])
+
+    def test_superadmin_revokes_other_helpdesk_cannot(self):
+        h = self.trusted_login("sari", HELP_PW)
+        h.req("GET", "/")
+        self.assertEqual(h.post("/admins/revoke-devices", name="sari")[0], 403)
+        self.assertEqual(len(self.app.trust.list("sari")), 1)
+        b = self.login("budi", SUPER_PW)
+        self.assertIn("Cabut perangkat tepercaya", b.req("GET", "/admins")[2])
+        self.assertEqual(b.post("/admins/revoke-devices", name="sari")[0], 303)
+        self.assertEqual(self.app.trust.list("sari"), [])
+        self.assertIn("dicabut superadmin", open(os.path.join(self.cfg.data_dir, "audit.log")).read())
+
+    def test_csrf_on_new_posts(self):
+        c = self.trusted_login("sari", HELP_PW)
+        c.req("GET", "/devices")
+        for path, form in (("/devices/revoke", {"id": "x"}), ("/devices/revoke-all", {}), ("/admins/revoke-devices", {"name": "sari"})):
+            self.assertEqual(c.req("POST", path, {**form, "csrf": "salah"})[0], 403, path)
+        self.assertEqual(len(self.app.trust.list("sari")), 1)
+
+    def test_cap_per_admin(self):
+        for i in range(12):
+            self.app.trust.grant("sari", "L%d" % i, 0, "x")
+        labels = [d["label"] for d in self.app.trust.list("sari")]
+        self.assertEqual(len(labels), 10)
+        self.assertNotIn("L0", labels)
+        self.assertIn("L11", labels)
+
+
+for _name in [n for n in dir(WebTest) if n.startswith("test_")]:   # jangan jalankan ulang test induk
+    setattr(TrustTest, _name, None)
 
 
 class CliTest(unittest.TestCase):

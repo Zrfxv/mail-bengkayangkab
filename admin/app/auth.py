@@ -215,11 +215,13 @@ class AdminStore:
                        "enrolled": False, "last_step": 0, "created": int(time.time())}
             self._save(d)
 
-    def authenticate(self, name, password, code, token=""):
+    def authenticate(self, name, password, code, token="", trusted=False):
         """Kembalikan ("ok"|"recovery"|"enroll", role) atau None. Pesan galat sengaja tidak dibedakan.
 
         Admin yang belum mendaftarkan 2FA hanya mendapat ("enroll", role) bila kata sandi benar DAN token
-        pendaftaran sekali pakai valid dan belum kedaluwarsa. Kata sandi saja tidak pernah cukup."""
+        pendaftaran sekali pakai valid dan belum kedaluwarsa. Kata sandi saja tidak pernah cukup.
+        `trusted=True` (cookie perangkat tepercaya sudah diperiksa pemanggil) hanya melewati kode 2FA yang
+        dikosongkan, dan hanya setelah kata sandi benar: hasilnya ("trusted", role)."""
         with self._lock:
             rec = self._load().get(name)
         if rec is None:
@@ -231,6 +233,8 @@ class AdminStore:
             return None
         if not rec.get("enrolled"):
             return self._consume_token(name, token)
+        if trusted and not (code or "").strip():
+            return ("trusted", rec["role"])
         with self._lock:
             d = self._load()
             rec = d.get(name)
@@ -349,6 +353,13 @@ class AdminStore:
     def generation(self, name):
         rec = self.get(name)
         return None if rec is None else rec.get("gen", 0)
+
+    def trust_version(self, name):
+        """(generasi 2FA, versi kata sandi) dipakai untuk mengikat perangkat tepercaya, atau None bila admin tidak ada/belum 2FA."""
+        rec = self.get(name)
+        if rec is None or not rec.get("enrolled"):
+            return None
+        return rec.get("gen", 0), hashlib.sha256(rec["pw"].encode()).hexdigest()[:16]
 
     def verify_password(self, name, password):
         rec = self.get(name)
