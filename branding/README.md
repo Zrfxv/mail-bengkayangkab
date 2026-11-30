@@ -154,3 +154,11 @@ Selektor yang diubah di `custom.css`:
 - `#rcmloginsubmit`, `.btn.btn-primary`, `.button.mainaction` (normal, hover, aktif, fokus): hijau di mode terang dan gelap.
 - `--compose-*`, `a.gm-compose`, `#layout-menu #taskmenu .action-buttons a.compose`, `.floating-action-buttons a.button`: tanpa emas. Terang putih berikon hijau tua, gelap hijau gelap berikon dan bergaris putih.
 - Cahaya emas pada latar login diganti hijau lembut. Emas tersisa hanya di `--accent` (garis tipis atas login) dan warna peringatan kuota 80% (batang kuota, bukan kontrol interaktif).
+
+## Rel menu hanya ikon dan fokus kolom Penerima
+
+**Rel menu kiri.** Ubin (Tulis, E-mail, Kontak, Pengaturan, Mode gelap, Informasi, Keluar) kini hanya menampilkan ikon, persegi 44 px dengan jarak 8 px, tanpa garis tepi (sebelumnya garis putih di mode gelap). Ubin berisi warna tipis (`--tile-bg`), hover sedikit lebih pekat, ubin aktif terisi penuh hijau (`--tile-sel-bg`). Garis fokus hanya muncul untuk keyboard (`:focus-visible`). Rel dipersempit menjadi 60 px (`--rail-w`). Label teks (`.inner`) disembunyikan dengan teknik visually-hidden sehingga tetap dibaca pembaca layar. `custom.js` (`initRailTitles`) memasang `title` dari label sebagai tooltip, dan menyinkronkannya saat kursor atau fokus masuk karena label Mode terang/gelap berubah saat diklik.
+
+**Kolom Penerima (Kepada, Cc, Bcc, Balas-ke).** Roundcube mengganti input dengan `<ul class="form-control recipient-input">` berisi pil `li.recipient` dan `li.input > input`. Aturan umum `input:focus` (cincin hijau, `!important`) ikut mengenai input kecil di dalamnya, sehingga tampak kotak dalam kotak. Kini hanya `ul` yang memiliki garis tepi dan cincin fokus (`.focus` atau `:focus-within`, warna sama dengan kolom Judul), input kecil polos, dan pil alamat bulat tanpa garis tepi. Berlaku di mode terang dan gelap, juga untuk Cc dan Bcc. Kolom Dari (`select`) memakai radius yang sama dan sisi kanannya menyatu dengan tombol di sebelahnya.
+
+**Belum diuji.** Diperiksa dengan Chromium headless pada tiruan HTML dan CSS Elastic 1.7.7 hasil kompilasi (rel menu, kolom Penerima dan Judul, terang dan gelap). Belum diuji di Roundcube sungguhan: tata letak formulir tulis surel asli (tiruan tidak memuat grid Elastic penuh), perilaku tooltip, tampilan Cc/Bcc setelah ditambahkan lewat menu, dan layar ponsel (di bawah 481 px tidak diubah).
