@@ -925,7 +925,7 @@ def check_data_dir(cfg):
     """Daftar masalah izin pada direktori data (teks Indonesia tanpa rahasia). Kosong bila semuanya baik."""
     d = cfg.data_dir
     uid, gid = os.geteuid(), os.getegid()
-    fix = "Perbaiki di host: sudo chown -R 10001:10001 data/admin (atau scripts/setup.sh), lalu docker compose restart admin."
+    fix = "Perbaiki di host: sudo chown -R %d:%d data/admin (atau scripts/setup.sh), lalu docker compose restart admin." % (uid, gid)
     try:
         os.makedirs(d, exist_ok=True)
     except OSError as ex:

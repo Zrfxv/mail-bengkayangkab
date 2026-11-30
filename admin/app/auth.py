@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import struct
 import sys
 import threading
@@ -133,6 +134,8 @@ def totp_now(secret_b32, t=None, digits=6):
 def verify_totp(secret_b32, code, last_step=0, t=None):
     """Kembalikan step yang cocok (lebih besar dari last_step) atau None."""
     code = (code or "").strip().replace(" ", "")
+    if not secret_b32:
+        return None
     if len(code) != 6 or not code.isdigit():
         return None
     step = int((time.time() if t is None else t) // 30)
@@ -176,6 +179,7 @@ class AdminStore:
         self.data_dir = data_dir
         self._lock = threading.RLock()
         self._dummy = None
+        self._dropped_seen = None
 
     def _load(self):
         """Baca admins.json dan rapikan catatan lama atau rusak. Berkas rusak dipindah ke *.rusak-<waktu>
@@ -191,7 +195,23 @@ class AdminStore:
         if not isinstance(d, dict):
             self._quarantine()
             return {}
-        return {n: r for n, r in ((n, self._normalize(r)) for n, r in d.items()) if r is not None}
+        out = {n: r for n, r in ((n, self._normalize(r)) for n, r in d.items()) if r is not None}
+        dropped = sorted(str(n) for n in d if n not in out)
+        if dropped and dropped != self._dropped_seen:
+            self._dropped_seen = dropped
+            self._backup_before_rewrite(dropped)
+        return out
+
+    def _backup_before_rewrite(self, dropped):
+        """Catatan tanpa kata sandi akan hilang pada penyimpanan berikutnya: catat namanya dan simpan salinan."""
+        dest = "%s.rusak-%d" % (self.path, int(time.time()))
+        try:
+            shutil.copy2(self.path, dest)
+            os.chmod(dest, 0o600)
+            note = "salinan di %s" % os.path.basename(dest)
+        except OSError as ex:
+            note = "salinan gagal (%s)" % type(ex).__name__
+        sys.stderr.write("PERINGATAN: catatan admin tidak valid dibuang dari admins.json: %s (%s)\n" % (", ".join(dropped), note))
 
     def _quarantine(self):
         dest = "%s.rusak-%d" % (self.path, int(time.time()))
@@ -212,7 +232,10 @@ class AdminStore:
             r["role"] = "helpdesk"           # peran tidak dikenal: hak paling rendah
         r["enrolled"] = r.get("enrolled") is True
         if not isinstance(r.get("totp"), str) or not r["totp"]:
-            r["totp"], r["enrolled"] = new_totp_secret(), False
+            if r["enrolled"]:
+                r["totp"] = ""               # gagal tertutup: tetap terdaftar, kode TOTP tidak pernah cocok; superadmin harus Reset 2FA
+            else:
+                r["totp"] = new_totp_secret()
         for k in ("last_step", "gen"):
             if not isinstance(r.get(k), int) or isinstance(r.get(k), bool):
                 r[k] = 0
@@ -292,6 +315,9 @@ class AdminStore:
             rec = d.get(name)
             if rec is None or rec.get("enrolled"):
                 return None
+            exp = rec.get("enroll_exp")
+            if isinstance(exp, int) and time.time() <= exp and rec.get("totp"):
+                return ("enroll", rec["role"])   # pendaftaran berjalan: pakai rahasia yang sama agar QR yang sudah dipindai tetap sah
             rec["totp"] = new_totp_secret()
             rec["last_step"] = 0
             rec["enroll_exp"] = int(time.time() + self.enroll_ttl)

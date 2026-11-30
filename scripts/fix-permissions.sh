@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Memulihkan pemilik dan izin folder data. Hanya mengatur izin, tidak menyentuh docker.
-# Aman dijalankan berulang kali (idempoten), rekursif setiap kali. Wajib root: sudo scripts/fix-permissions.sh
+# Aman dijalankan berulang kali (idempoten), rekursif setiap kali (di mailstore besar `chown -R data/mail-data` bisa lama). Wajib root: sudo scripts/fix-permissions.sh
 # Dipakai setelah `chown -R` atau `chmod -R` yang salah, dan dipanggil oleh setup.sh.
 set -euo pipefail
 # shellcheck source=scripts/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 cd "$ROOT_DIR"
 
-[[ $EUID -eq 0 ]] || { echo "ERROR: jalankan dengan sudo: sudo scripts/fix-permissions.sh" >&2; exit 1; }
+# FIX_PERMISSIONS_TEST=1 hanya untuk scripts/tests (chown palsu di PATH); jangan dipakai di produksi.
+[[ $EUID -eq 0 || ${FIX_PERMISSIONS_TEST:-} == 1 ]] || { echo "ERROR: jalankan dengan sudo: sudo scripts/fix-permissions.sh" >&2; exit 1; }
 
 # Ambil ADMIN_UID/ADMIN_GID dari .env bila ada (lingkungan yang sudah diekspor tetap menang)
 if [[ -f .env ]]; then

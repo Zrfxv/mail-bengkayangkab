@@ -517,8 +517,22 @@ class EnrollTokenTest(TmpCase):
         with open(a.path, "w") as f:
             json.dump({"lama": {"pw": pw}, "rusak": "bukan dict", "tanpapw": {"role": "superadmin"},
                        "aneh": {"pw": pw, "role": "dewa", "enrolled": True, "recovery": "x", "last_step": "1"}}, f)
-        self.assertEqual(a.list(), [("aneh", "helpdesk", False), ("lama", "helpdesk", False)])
+        self.assertEqual(a.list(), [("aneh", "helpdesk", True), ("lama", "helpdesk", False)])
+        self.assertIsNone(a.authenticate("aneh", self.PW, "123456"))   # terdaftar tanpa TOTP: tidak turun ke pendaftaran
+        a.create("baru", "Zx9-quartz-meadow-47")                      # menyimpan ulang berkas
+        self.assertTrue([n for n in os.listdir(self.data) if n.startswith("admins.json.rusak-")])
         self.assertEqual(a.authenticate("lama", self.PW, ""), ("enroll", "helpdesk"))
+
+    def test_enroll_secret_reused_while_window_open(self):
+        a = self.store()
+        a.authenticate("budi", self.PW, "")
+        s1 = a.get("budi")["totp"]
+        self.assertEqual(a.authenticate("budi", self.PW, ""), ("enroll", a.get("budi")["role"]))
+        self.assertEqual(a.get("budi")["totp"], s1)
+        d = json.load(open(a.path)); d["budi"]["enroll_exp"] = int(time.time()) - 1
+        json.dump(d, open(a.path, "w"))
+        a.authenticate("budi", self.PW, "")
+        self.assertNotEqual(a.get("budi")["totp"], s1)
 
     def test_unreadable_admins_json_raises_instead_of_empty(self):
         if os.geteuid() == 0:
