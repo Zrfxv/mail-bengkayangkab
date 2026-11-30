@@ -97,13 +97,56 @@
       }).then(function () { t.disabled = false; });
     }
   });
+  function quotaBelowUsage(value, unit, usedMb) {
+    if (unit === "unlimited") { return false; }
+    var v = parseFloat(value);
+    if (!isFinite(v) || v <= 0 || !isFinite(usedMb)) { return false; }
+    return (unit === "gb" ? v * 1024 : v) < usedMb;
+  }
+  window.__panelQuota = { quotaBelowUsage: quotaBelowUsage };
   function syncQuota(sel) {
     var form = sel.closest("[data-quota-form]");
     var num = form && form.querySelector("[data-quota-num]");
     if (num) { num.disabled = sel.value === "unlimited"; }
+    var warn = form && form.querySelector("[data-quota-warn]");
+    if (warn && num) {
+      warn.hidden = !quotaBelowUsage(num.value, sel.value, parseFloat(form.getAttribute("data-used-mb")));
+    }
   }
   document.addEventListener("change", function (ev) {
     if (ev.target.matches("[data-quota-unit]")) { syncQuota(ev.target); }
   });
+  document.addEventListener("input", function (ev) {
+    if (ev.target.matches("[data-quota-num]")) {
+      var form = ev.target.closest("[data-quota-form]");
+      var sel = form && form.querySelector("[data-quota-unit]");
+      if (sel) { syncQuota(sel); }
+    }
+  });
   Array.prototype.forEach.call(document.querySelectorAll("[data-quota-unit]"), syncQuota);
+  // ---- laci menu di layar sempit ----
+  var navBtn = document.querySelector("[data-nav-toggle]");
+  var navDrawer = document.querySelector("[data-nav-drawer]");
+  function setNav(open, returnFocus) {
+    if (!navBtn || !navDrawer) { return; }
+    navDrawer.classList.toggle("open", open);
+    navBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    navBtn.setAttribute("aria-label", open ? "Tutup menu" : "Buka menu");
+    if (open) {
+      var first = navDrawer.querySelector("a, button, summary");
+      if (first) { first.focus(); }
+    } else if (returnFocus) { navBtn.focus(); }
+  }
+  if (navBtn && navDrawer) {
+    navBtn.addEventListener("click", function () { setNav(navBtn.getAttribute("aria-expanded") !== "true", true); });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && navBtn.getAttribute("aria-expanded") === "true") { setNav(false, true); }
+    });
+    document.addEventListener("click", function (ev) {
+      if (navBtn.getAttribute("aria-expanded") === "true" && !navDrawer.contains(ev.target) && !navBtn.contains(ev.target)) { setNav(false, false); }
+    });
+    if (window.matchMedia) {
+      window.matchMedia("(min-width: 721px)").addEventListener("change", function (m) { if (m.matches) { setNav(false, false); } });
+    }
+  }
 })();

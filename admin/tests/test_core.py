@@ -1,5 +1,6 @@
 import json
 import os
+import pickle
 import shutil
 import sys
 import tempfile
@@ -39,6 +40,49 @@ class TmpCase(unittest.TestCase):
         for d in (self.dms, self.data, self.mail):
             os.makedirs(d)
         self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def as_unprivileged(self, fn):
+        """Jalankan fn() sebagai pengguna biasa. Root mengabaikan izin berkas,
+        jadi saat root, fn dijalankan di proses anak yang turun ke nobody.
+        Pengaturan (mkdir, chmod) harus dilakukan di luar fn, sebagai root."""
+        if os.geteuid() != 0:
+            return fn()
+        try:
+            import pwd
+            pw = pwd.getpwnam("nobody")
+        except KeyError:
+            self.skipTest("pengguna nobody tidak ada")
+        os.chmod(self.tmp, 0o755)  # mkdtemp membuat 0700; nobody perlu melintas
+        rfd, wfd = os.pipe()
+        pid = os.fork()
+        if pid == 0:  # anak
+            code = 1
+            try:
+                os.close(rfd)
+                os.setgroups([])
+                os.setgid(pw.pw_gid)
+                os.setuid(pw.pw_uid)
+                if os.geteuid() == 0:
+                    raise RuntimeError("gagal turun hak")
+                try:
+                    out = ("ok", fn())
+                except BaseException as e:  # noqa: BLE001
+                    out = ("exc", e)
+                with os.fdopen(wfd, "wb") as w:
+                    pickle.dump(out, w)
+                code = 0
+            finally:
+                os._exit(code)
+        os.close(wfd)
+        with os.fdopen(rfd, "rb") as r:
+            data = r.read()
+        _, status = os.waitpid(pid, 0)
+        if not data:
+            self.fail("proses anak tanpa hasil (status %s)" % status)
+        kind, val = pickle.loads(data)
+        if kind == "exc":
+            raise val
+        return val
 
 
 class Sha512CryptTest(unittest.TestCase):
@@ -321,22 +365,20 @@ class UsageTest(TmpCase):
         self.assertEqual(u.user_bytes("belum"), 0)
 
     def test_unreadable_is_unknown_not_zero(self):
-        if os.geteuid() == 0:
-            self.skipTest("root mengabaikan izin berkas")
         d = os.path.join(self.mail, DOM, "kunci", "cur")
         os.makedirs(d)
         with open(os.path.join(d, "m1"), "wb") as f:
             f.write(b"x" * 10)
         os.chmod(os.path.join(self.mail, DOM, "kunci"), 0)
         try:
-            self.assertIsNone(Usage(self.mail, DOM).user_bytes("kunci"))
+            self.assertIsNone(self.as_unprivileged(lambda: Usage(self.mail, DOM).user_bytes("kunci")))
             os.chmod(os.path.join(self.mail, DOM, "kunci"), 0o311)  # bisa dilewati, tidak bisa dibaca
-            self.assertIsNone(Usage(self.mail, DOM).user_bytes("kunci"))
+            self.assertIsNone(self.as_unprivileged(lambda: Usage(self.mail, DOM).user_bytes("kunci")))
         finally:
             os.chmod(os.path.join(self.mail, DOM, "kunci"), 0o700)
         os.chmod(os.path.join(self.mail, DOM), 0)
         try:
-            self.assertIsNone(Usage(self.mail, DOM).user_bytes("kunci"))
+            self.assertIsNone(self.as_unprivileged(lambda: Usage(self.mail, DOM).user_bytes("kunci")))
         finally:
             os.chmod(os.path.join(self.mail, DOM), 0o700)
 
@@ -386,15 +428,16 @@ class UsageTest(TmpCase):
         self.assertEqual(Usage(self.mail, DOM, report=rep).user_bytes("b"), 7)
 
     def test_missing_report_and_unreadable_mail_is_unknown(self):
-        if os.geteuid() == 0:
-            self.skipTest("root mengabaikan izin berkas")
         d = os.path.join(self.mail, DOM, "kunci")
         os.makedirs(d)
         os.chmod(os.path.join(self.mail, DOM), 0)
         try:
-            u = Usage(self.mail, DOM, report=os.path.join(self.mail, "tidak-ada.tsv"))
-            self.assertIsNone(u.user_bytes("kunci"))
-            self.assertEqual(u.report_state()[0], "missing")
+            def check():
+                u = Usage(self.mail, DOM, report=os.path.join(self.mail, "tidak-ada.tsv"))
+                return u.user_bytes("kunci"), u.report_state()[0]
+            got, state = self.as_unprivileged(check)
+            self.assertIsNone(got)
+            self.assertEqual(state, "missing")
         finally:
             os.chmod(os.path.join(self.mail, DOM), 0o700)
 
@@ -535,13 +578,11 @@ class EnrollTokenTest(TmpCase):
         self.assertNotEqual(a.get("budi")["totp"], s1)
 
     def test_unreadable_admins_json_raises_instead_of_empty(self):
-        if os.geteuid() == 0:
-            self.skipTest("root membaca semua berkas")
         a = self.store()
         os.chmod(a.path, 0)
         self.addCleanup(os.chmod, a.path, 0o600)
         with self.assertRaises(PermissionError):
-            a.list()
+            self.as_unprivileged(a.list)
 
     def enrolled(self):
         a = self.store()
@@ -678,6 +719,14 @@ class AuditPruneTest(TmpCase):
         a.prune()
         lines = [x for x in rd(a.path).splitlines() if x]
         self.assertEqual(len(lines), len(written))
+
+    def test_default_quota_is_50_mb(self):
+        self.assertEqual(Config().default_quota_mb, 50)
+        self.assertEqual(Config.from_env({}).default_quota_mb, 50)
+        self.assertEqual(Config.from_env({"DEFAULT_QUOTA_MB": "200"}).default_quota_mb, 200)
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.assertEqual(DmsStore(tmp, tmp, DOM).default_quota_mb, 50)
 
     def test_default_retention_and_env(self):
         self.assertEqual(Config().audit_retention_days, 365)

@@ -69,7 +69,9 @@ chmod 600 migration/uji.csv
 
 - `old_password`: password kotak surel itu di cPanel.
 - `new_password`: password akun di server baru (min. 10 karakter). Tanpa koma di password.
-- `quota_mb`: dipakai `add-accounts-from-csv.sh`. Isi cukup besar untuk seluruh isi kotak lama (lihat ukurannya di cPanel, Email Disk Usage).
+- `quota_mb`: dipakai `add-accounts-from-csv.sh`. Isi cukup besar untuk seluruh isi kotak lama (lihat ukurannya di cPanel, Email Disk Usage). Bawaan hanya 50 MB bila kosong.
+
+> **Peringatan:** bila kuota lebih kecil dari isi kotak surel lama, imapsync akan kena batas kuota (`NO [OVERQUOTA]`) dan surel baru ke akun itu ditolak. Atur kuota yang lebih tinggi sebelum migrasi. Panel menampilkan peringatan saat kuota yang dipilih lebih kecil dari pemakaian akun.
 
 Pastikan akunnya ada dan kuotanya cukup:
 

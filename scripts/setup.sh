@@ -60,7 +60,7 @@ if (( fresh_env )) && (( mem_mb >= 3500 )); then
 fi
 load_env
 
-mkdir -p data/{mail-data,mail-state,mail-logs,usage,holdq/req,holdq/out,certs,caddy,roundcube/db} backups migration/logs
+mkdir -p data/{mail-data,mail-state,mail-logs,usage,holdq/req,holdq/out,holdq/status,certs,caddy,roundcube/db} backups migration/logs
 # Pemilik dan izin semua folder data (rekursif, idempoten): lihat scripts/fix-permissions.sh
 "$ROOT_DIR/scripts/fix-permissions.sh" || die "Gagal mengatur izin data (jalankan dengan sudo)."
 
@@ -101,6 +101,10 @@ fi
 IP=$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null || echo "IP_PUBLIK_SERVER")
 dkim_file=$(find config/dms/rspamd/dkim config/dms/opendkim/keys -type f \( -name "*public.dns.txt" -o -name mail.txt \) 2>/dev/null | head -1 || true)
 
+SPF_IP=""
+if [[ "$IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then SPF_IP=" ip4:${IP}"
+elif [[ "$IP" == *:* && "$IP" =~ ^[0-9A-Fa-f:.]+$ ]]; then SPF_IP=" ip6:${IP}"; fi
+
 cat <<EOF_DNS
 
 === Rekaman DNS yang perlu ditambahkan (cPanel Zone Editor) ===
@@ -108,7 +112,7 @@ JANGAN ubah rekaman yang ada sebelum hari pengalihan (lihat docs/MIGRASI-CUTOVER
 
 A      ${MAIL_HOSTNAME}.                 ${IP}
 MX     ${DOMAIN}.   10  ${MAIL_HOSTNAME}.
-TXT    ${DOMAIN}.   "v=spf1 mx a:${MAIL_HOSTNAME} ~all"
+TXT    ${DOMAIN}.   "v=spf1 mx a:${MAIL_HOSTNAME}${SPF_IP} ~all"
 TXT    _dmarc.${DOMAIN}.  "v=DMARC1; p=none; rua=mailto:${ADMIN_EMAIL}"
 A      mta-sts.${DOMAIN}.                ${IP}
 A      ${ADMIN_HOSTNAME:-admin-mail.${DOMAIN}}.   ${IP}   (panel admin akun)

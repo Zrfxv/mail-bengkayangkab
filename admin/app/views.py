@@ -74,6 +74,10 @@ def page(title, body, ctx, active="", actions="", center=False):
                '<div class="menu">%s</div></details>') % (links, THEME_BTN, e(ctx["user"]), e(ctx["role"]), menu)
     else:
         nav = '<span class="grow"></span>' + THEME_BTN
+    # Laci menu: di layar sempit tombol hamburger membuka laci (app.js). Tanpa JS semua tautan tetap terlihat.
+    nav = ('<button type="button" class="navtoggle" data-nav-toggle aria-expanded="false" aria-controls="navdrawer" '
+           'aria-label="Buka menu"><span class="bars" aria-hidden="true"></span></button>'
+           '<div class="drawer" id="navdrawer" data-nav-drawer>%s</div>') % nav
     flash = ""
     for i, (kind, text, secret) in enumerate(ctx.get("flash", [])):
         sec = ""
@@ -198,7 +202,9 @@ def accounts_page(ctx, d):
         badges = []
         if a["disabled"]:
             badges.append('<span class="tag off">Login diblokir</span>')
-        if a.get("send") == "hold":
+        if a.get("auto") and a.get("send") != "allow":
+            badges.append('<span class="tag off" title="%s">Ditangguhkan otomatis</span>' % e(_auto_reason(a["auto"])))
+        elif a.get("send") == "hold":
             badges.append('<span class="tag warn">Kirim ditahan</span>')
         elif a.get("send") == "suspend":
             badges.append('<span class="tag off">Kirim ditangguhkan</span>')
@@ -274,7 +280,8 @@ def new_account_page(ctx, domain, default_quota, form=None):
     body = ('<form method="post" action="/accounts/new" class="card narrow">%s'
             '<label>Nama email<span class="inline"><input name="local" value="%s" required maxlength="64" autocapitalize="none" pattern="[a-z0-9._-]+">'
             '<span class="suffix">@%s</span></span></label>'
-            '<label>Kuota (MB)<input name="quota_mb" type="number" min="10" max="102400" value="%s" required></label>%s'
+            '<label>Kuota (MB)<input name="quota_mb" type="number" min="10" max="102400" value="%s" required></label>'
+            '<p class="muted">Bawaan 50 MB per pengguna. Untuk akun yang akan menerima migrasi, isi lebih besar dari ukuran kotak surel lama, bila tidak imapsync kena batas kuota dan surel baru ditolak.</p>%s'
             '<button class="btn" type="submit">Buat akun</button></form>') % (
         csrf_field(ctx), e(form.get("local", "")), e(domain), e(form.get("quota_mb", default_quota)), _pw_fields())
     return page("Tambah akun", body, ctx, "/accounts")
@@ -283,6 +290,10 @@ def new_account_page(ctx, domain, default_quota, form=None):
 def fmt_mb(n):
     """Byte sebagai MB dengan 2 desimal, misalnya 71,57 MB."""
     return num((n or 0) / 1048576.0) + " MB"
+
+
+QUOTA_LOW_WARN = ("Kuota yang dipilih lebih kecil dari pemakaian saat ini. Kotak surel hasil migrasi yang lebih besar dari kuota akan kena batas kuota "
+                  "saat imapsync dan surel baru ke akun ini ditolak. Atur kuota lebih tinggi sebelum migrasi.")
 
 
 def _quota_fields(quota):
@@ -305,29 +316,69 @@ RESTRICTIONS = (
 _STATE_TEXT = {"allow": "Diizinkan", "suspend": "Ditangguhkan", "hold": "Ditahan"}
 
 
+def _auto_reason(r):
+    why = {"jam": "melebihi batas per jam", "hari": "melebihi batas per 24 jam", "pesan": "terlalu banyak penerima dalam satu surel"}.get(r.get("reason"), "pengiriman tidak wajar")
+    return "%s (%d penerima per jam, %d per 24 jam), tindakan %s" % (
+        why, r.get("hour", 0), r.get("day", 0), "tahan" if r.get("action") == "hold" else "tangguhkan")
+
+
+def _autosuspend_card(ctx, a, em):
+    """Rekaman penangguhan otomatis (alasan, waktu, tombol Pulihkan) dan batas yang berlaku."""
+    cfg = a.get("auto_cfg") or {}
+    out = ""
+    r = a.get("auto")
+    if r and a.get("send") != "allow":
+        when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(r.get("ts", 0)))
+        btn = ""
+        if ctx["role"] == "superadmin":
+            btn = ('<form method="post" action="/account/autosuspend/restore" class="inline" data-confirm="Pulihkan pengiriman akun ini? '
+                   'Hitungan batas dimulai dari nol.">%s<input type="hidden" name="email" value="%s">'
+                   '<button class="btn small" type="submit">Pulihkan</button></form>') % (csrf_field(ctx), em)
+        out += ('<section class="card" aria-labelledby="h-auto"><h2 id="h-auto"><span class="tag off">Ditangguhkan otomatis</span></h2>'
+                '<p>Alasan: %s.</p><p class="muted">Terdeteksi %s. Lihat surel tertahan di menu Antrean tahan sebelum memulihkan.</p>%s</section>') % (
+            e(_auto_reason(r)), e(when), btn)
+    if cfg.get("enabled"):
+        hb, age = a.get("auto_hb") or ("missing", None)
+        warn = ""
+        if hb != "ok":
+            warn = '<p class="flash err">Skrip deteksi di mailserver tidak terlihat aktif, penangguhan otomatis mungkin tidak berjalan. Lihat docs/AKUN-SPAM.md.</p>'
+        lim = lambda n, unit: ("%d %s" % (n, unit)) if n else "mati"
+        out += ('<section class="card autocfg" aria-labelledby="h-autocfg"><h2 id="h-autocfg">Batas penangguhan otomatis</h2>'
+                '<p class="muted">Batas penangguhan otomatis: %s, %s, per surel %s. Tindakan: %s.%s</p>%s</section>' % (
+            lim(cfg.get("hour", 0), "penerima/jam"), lim(cfg.get("day", 0), "penerima/24 jam"), lim(cfg.get("msg", 0), "penerima"),
+            "tahan" if cfg.get("action") == "hold" else "tangguhkan",
+            (" Dikecualikan: %s." % e(", ".join(cfg["exempt"]))) if cfg.get("exempt") else "", warn))
+    return out
+
+
 def _restrictions_card(ctx, a, em):
     cur = {"send": a.get("send", "allow"), "receive": a.get("receive", "allow"), "login": "suspend" if a["disabled"] else "allow"}
+    badges = "".join('<span class="tag %s">%s: %s</span>' % ("on" if cur[key] == "allow" else "off", e(label), _STATE_TEXT[cur[key]])
+                     for key, label, _o in RESTRICTIONS)
+    summary = '<div class="restrict-now" aria-label="Status saat ini">%s</div>' % badges
     if ctx["role"] != "superadmin":
-        items = "".join('<li>%s: <strong>%s</strong></li>' % (e(label), _STATE_TEXT[cur[key]]) for key, label, _o in RESTRICTIONS)
-        return ('<section class="card" aria-labelledby="h-batas"><h2 id="h-batas">Pembatasan</h2><ul class="plain">%s</ul>'
-                '<p class="muted">Hanya superadmin yang dapat mengubah pembatasan.</p></section>' % items)
+        return ('<section class="card" aria-labelledby="h-batas"><h2 id="h-batas">Pembatasan</h2>%s'
+                '<p class="muted">Hanya superadmin yang dapat mengubah pembatasan.</p></section>' % summary)
     groups = []
     for key, label, opts in RESTRICTIONS:
         radios = "".join(
-            '<label class="opt"><input type="radio" name="%s" value="%s"%s><span><strong>%s</strong><small class="muted">%s</small></span></label>' % (
-                key, v, " checked" if cur[key] == v else "", t, e(d)) for v, t, d in opts)
-        groups.append('<fieldset class="restrict"><legend>%s</legend>%s</fieldset>' % (label, radios))
+            '<label class="opt%s"><input type="radio" name="%s" value="%s"%s><span class="opt-text"><strong>%s</strong>'
+            '<small>%s</small></span></label>' % (
+                " danger" if v != "allow" else "", key, v, " checked" if cur[key] == v else "", t, e(d)) for v, t, d in opts)
+        groups.append('<fieldset class="restrict"><legend>%s</legend><div class="opts">%s</div></fieldset>' % (label, radios))
     return ('<form method="post" action="/account/restrictions" class="card" data-confirm="Terapkan pembatasan ini ke akun?" aria-labelledby="h-batas">%s'
-            '<input type="hidden" name="email" value="%s"><h2 id="h-batas">Pembatasan</h2>'
+            '<input type="hidden" name="email" value="%s"><h2 id="h-batas">Pembatasan</h2>%s'
             '<p class="muted">Untuk menghentikan akun yang tiba-tiba mengirim spam: tangguhkan atau tahan pengiriman, lalu atur ulang kata sandi.</p>'
-            '<div class="restrict-grid">%s</div><button class="btn" type="submit">Simpan pembatasan</button></form>') % (csrf_field(ctx), em, "".join(groups))
+            '<div class="restrict-grid">%s</div><button class="btn" type="submit">Simpan pembatasan</button></form>') % (csrf_field(ctx), em, summary, "".join(groups))
 
 
 def account_page(ctx, a):
     em = e(a["email"])
     sup = ctx["role"] == "superadmin"
     tags = ['<span class="tag %s">%s</span>' % (("off", "Login diblokir") if a["disabled"] else ("on", "Aktif"))]
-    if a.get("send") == "hold":
+    if a.get("auto") and a.get("send") != "allow":
+        tags.append('<span class="tag off" title="%s">Ditangguhkan otomatis</span>' % e(_auto_reason(a["auto"])))
+    elif a.get("send") == "hold":
         tags.append('<span class="tag warn">Kirim ditahan</span>')
     elif a.get("send") == "suspend":
         tags.append('<span class="tag off">Kirim ditangguhkan</span>')
@@ -362,15 +413,21 @@ def account_page(ctx, a):
     out_store = '<section class="card" aria-labelledby="h-simpan"><h2 id="h-simpan">Penyimpanan</h2>%s%s' % (usage, meter)
     if sup:
         val, opts = _quota_fields(a["quota"])
-        out_store += ('<form method="post" action="/account/quota" data-quota-form>%s<input type="hidden" name="email" value="%s">'
+        used_mb = (a["used"] or 0) / 1048576.0
+        used_attr = ' data-used-mb="%s"' % ("%.2f" % used_mb)
+        low = bool(a["quota"]) and used_mb > a["quota"]
+        out_store += ('<form method="post" action="/account/quota" data-quota-form%s>%s<input type="hidden" name="email" value="%s">'
                       '<label for="qv">Kuota yang dialokasikan</label>'
                       '<div class="pwrow"><input id="qv" name="quota_mb" type="number" min="1" max="102400" value="%s" inputmode="numeric" data-quota-num>'
                       '<select name="quota_unit" aria-label="Satuan kuota" data-quota-unit>%s</select></div>'
-                      '<p class="muted">Pilih Tanpa batas untuk menghapus batas kuota. Pemakaian tidak terbatas bisa memenuhi disk server.</p>'
-                      '<button class="btn" type="submit">Simpan kuota</button></form>') % (csrf_field(ctx), em, e(val), opts)
+                      '<p class="muted">Pemakaian saat ini: %s. Pilih Tanpa batas untuk menghapus batas kuota. Pemakaian tidak terbatas bisa memenuhi disk server.</p>'
+                      '<p class="flash err" role="alert" data-quota-warn%s>%s</p>'
+                      '<button class="btn" type="submit">Simpan kuota</button></form>') % (
+            used_attr, csrf_field(ctx), em, e(val), opts, e(fmt_mb(a["used"])), "" if low else " hidden", QUOTA_LOW_WARN)
     else:
         out_store += '<p class="muted">Kuota dialokasikan: %s. Hanya superadmin yang dapat mengubahnya.</p>' % e(fmt_quota(a["quota"]))
     out += out_store + "</section>"
+    out += _autosuspend_card(ctx, a, em)
     out += _restrictions_card(ctx, a, em)
     if sup:
         out += ('<form method="post" action="/account/delete" class="card danger-zone" data-confirm="Hapus akun ini secara permanen?">%s'

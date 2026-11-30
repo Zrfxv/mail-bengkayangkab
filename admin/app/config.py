@@ -20,7 +20,7 @@ class Config:
     data_dir: str = "/data"
     usage_report: str = "/var/usage/usage-report.tsv"
     domain: str = "bengkayangkab.go.id"
-    default_quota_mb: int = 1024
+    default_quota_mb: int = 50
     bind: str = "0.0.0.0"
     port: int = 8080
     trusted_proxy: str = "172.28.0.0/24"
@@ -32,6 +32,12 @@ class Config:
     enroll_ttl: int = 900          # masa berlaku pendaftaran 2FA yang belum selesai (15 menit)
     audit_retention_days: int = 365  # 0 = tidak pernah dipangkas
     trust_days: int = 30           # masa perangkat tepercaya (lewati 2FA); 0 = fitur mati
+    auto_suspend: bool = True       # AUTO_SUSPEND_ENABLED
+    as_per_hour: int = 100          # penerima per jam (0 = batas mati)
+    as_per_day: int = 500           # penerima per 24 jam (0 = batas mati)
+    as_max_rcpt: int = 0            # penerima per surel (0 = mati)
+    as_action: str = "hold"         # hold | suspend
+    as_exempt: tuple = ()           # alamat yang dikecualikan
     max_body: int = 16384
     quota_min_mb: int = 10
     quota_max_mb: int = 102400
@@ -62,4 +68,11 @@ class Config:
         c.enroll_ttl = _num(env, "ADMIN_ENROLL_MINUTES", c.enroll_ttl // 60, 1, 120) * 60
         c.audit_retention_days = _num(env, "AUDIT_RETENTION_DAYS", c.audit_retention_days, 0, 36500)
         c.trust_days = _num(env, "ADMIN_TRUST_DAYS", c.trust_days, 0, 365)
+        c.auto_suspend = str(env.get("AUTO_SUSPEND_ENABLED", "1")).strip() != "0"
+        c.as_per_hour = _num(env, "AUTO_SUSPEND_PER_HOUR", c.as_per_hour, 0, 10**9)
+        c.as_per_day = _num(env, "AUTO_SUSPEND_PER_DAY", c.as_per_day, 0, 10**9)
+        c.as_max_rcpt = _num(env, "AUTO_SUSPEND_MAX_RCPT_PER_MSG", c.as_max_rcpt, 0, 10**9)
+        act = str(env.get("AUTO_SUSPEND_ACTION", "hold")).strip().lower()
+        c.as_action = act if act in ("hold", "suspend") else "hold"
+        c.as_exempt = tuple(x for x in (t.strip().lower() for t in str(env.get("AUTO_SUSPEND_EXEMPT", "")).split(",")) if x)
         return c

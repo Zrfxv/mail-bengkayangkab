@@ -14,6 +14,9 @@
 #   delete <ID>                 hapus satu surel dari antrean tahan
 #   release-sender <email>      lepas semua surel tertahan dari pengirim itu
 #   delete-sender <email>       hapus semua surel tertahan dari pengirim itu
+#   autoclear <email>           catat pemulihan akun yang ditangguhkan otomatis (tombol Pulihkan di panel):
+#                               menulis "epoch<TAB>email" ke out/autosuspend-clear.tsv. autosuspend.sh hanya
+#                               menghitung surel SESUDAH waktu itu, sehingga akun tidak langsung ditangguhkan lagi.
 # <ID> harus lolos ^[0-9A-Za-z]{8,24}$ DAN ada di daftar surel yang saat ini berstatus tahan.
 # Dengan begitu panel tidak bisa menyentuh surel yang tidak ditahan.
 #
@@ -28,7 +31,7 @@ MAX_AGE=${HOLDQ_REPORT_MAX_AGE:-30}
 MAX_REQ=20
 QID_RE='^[0-9A-Za-z]{8,24}$'
 EMAIL_RE='^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}$'
-REQ_RE='^(refresh|release|delete|release-sender|delete-sender)( ([^ ]+))?$'
+REQ_RE='^(refresh|release|delete|release-sender|delete-sender|autoclear)( ([^ ]+))?$'
 FILE_RE='^[0-9a-f]{32}\.req$'
 
 mkdir -p "$REQ" "$OUT" || exit 1
@@ -79,7 +82,7 @@ do_one() {  # aksi qid -> 0 bila berhasil
 }
 
 handle() {  # id isi
-  local id=$1 content=$2 action arg qid n=0 bad=0
+  local id=$1 content=$2 action arg qid n=0 bad=0 f tmp
   if [[ ! "$content" =~ $REQ_RE ]]; then
     record "$id" gagal "permintaan tidak dikenal"
     return
@@ -110,6 +113,18 @@ handle() {  # id isi
           if do_one "${action%-sender}" "$qid"; then n=$((n + 1)); else bad=$((bad + 1)); fi
         done
         record "$id" "$([[ $bad -eq 0 ]] && echo ok || echo gagal)" "${action%-sender} $n surel dari $arg, gagal $bad"
+      fi
+      ;;
+    autoclear)
+      arg=${arg,,}
+      if [[ ! "$arg" =~ $EMAIL_RE ]]; then
+        record "$id" gagal "alamat tidak valid"
+      else
+        f="$OUT/autosuspend-clear.tsv"
+        tmp="$(mktemp "$OUT/.autosuspend-clear.XXXXXX")" \
+          && { { [[ -r "$f" ]] && tail -n 199 "$f"; printf '%s\t%s\n' "$(date +%s)" "$arg"; } >"$tmp"; } \
+          && chmod 0644 "$tmp" && mv -f "$tmp" "$f" \
+          && record "$id" ok "autoclear $arg" || record "$id" gagal "autoclear $arg gagal"
       fi
       ;;
   esac

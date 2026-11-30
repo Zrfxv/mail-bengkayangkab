@@ -20,6 +20,7 @@ from .config import Config
 from .fsutil import atomic_write
 from .dms_store import DmsStore, StoreError, UNLIMITED, SEND_STATES, RECEIVE_STATES
 from .holdq import HoldQueue, HoldError
+from .autosuspend import AutoSuspend
 from .lastlogin import LastLogin
 from .trust import TrustStore
 from .usage import Usage
@@ -224,6 +225,7 @@ class App:
         self.usage = Usage(cfg.mail_dir, cfg.domain, background=True, report=cfg.usage_report)
         self.last = LastLogin(cfg.mail_log)
         self.holdq = HoldQueue(cfg.holdq_dir)
+        self.autosuspend = AutoSuspend(cfg, self.store, self.audit, self.holdq)
         self.sessions = Sessions(cfg.idle_timeout, cfg.absolute_timeout)
         self.lock_user = Lockout(path=os.path.join(cfg.data_dir, "lockout-user.json"))
         self.lock_ip = Lockout(path=os.path.join(cfg.data_dir, "lockout-ip.json"))
@@ -541,7 +543,9 @@ class App:
     # ---- ringkasan dan akun ---------------------------------------
     def rows(self):
         quotas = self.store.quotas()
+        self.autosuspend.poll()
         restr = self.store.restrictions()
+        auto = self.autosuspend.records(restr)
         last = self.last.get()
         out = []
         for email, disabled in self.store.list_accounts():
@@ -551,7 +555,8 @@ class App:
             rs = restr.get(email, {})
             out.append({"email": email, "disabled": disabled, "used": used, "quota": q,
                         "send": rs.get("send", "allow"), "receive": rs.get("receive", "allow"),
-                        "pct": views.pct(used, q), "pct_f": views.pct_exact(used, q), "last": last.get(email), "aliases": []})
+                        "pct": views.pct(used, q), "pct_f": views.pct_exact(used, q), "last": last.get(email), "aliases": [],
+                        "auto": auto.get(email)})
         return out
 
     def usage_warning(self):
@@ -671,11 +676,19 @@ class App:
         used = self.usage.user_bytes(email.split("@")[0])
         q = self.store.quota_mb(email)
         dis = dict(self.store.list_accounts()).get(email, False)
+        self.autosuspend.poll()
         rs = self.store.get_restrictions(email)
-        return Response(200, views.account_page(ctx, {"email": email, "used": used, "quota": q, "pct": views.pct(used, q),
+        auto = self.autosuspend.records().get(email)
+        hb = self.autosuspend.heartbeat() if self.cfg.auto_suspend else ("off", None)
+        return Response(200, views.account_page(ctx, {"email": email, "auto": auto, "auto_cfg": self.autosuspend_cfg(), "auto_hb": hb, "used": used, "quota": q, "pct": views.pct(used, q),
                                                       "disabled": dis, "last": self.last.get().get(email),
                                                       "send": rs["send"], "receive": rs["receive"],
                                                       "webmail": self.cfg.webmail_url}))
+
+    def autosuspend_cfg(self):
+        c = self.cfg
+        return {"enabled": c.auto_suspend, "hour": c.as_per_hour, "day": c.as_per_day, "msg": c.as_max_rcpt,
+                "action": c.as_action, "exempt": list(c.as_exempt)}
 
     def pick_password(self, req, username):
         """Kembalikan (kata sandi, tampilkan_sekali). Lempar StoreError bila tidak lolos kebijakan."""
@@ -773,7 +786,9 @@ class App:
         changed = []
         for key in ("send", "receive", "login"):
             if key in want and want[key] != cur[key]:
-                if key == "send":
+                if key == "send" and want[key] == "allow" and self.cfg.auto_suspend:
+                    self.autosuspend.restore(email)   # catat juga titik awal hitungan di mailserver, ada rekaman atau tidak
+                elif key == "send":
                     self.store.set_send(email, want[key])
                 elif key == "receive":
                     self.store.set_receive(email, want[key])
@@ -784,6 +799,20 @@ class App:
         if not changed:
             return self.back(sess, req, "ok", "Tidak ada perubahan pembatasan untuk %s." % email, to=to)
         return self.back(sess, req, "ok", "Pembatasan %s diperbarui (%s)." % (email, ", ".join(changed)), to=to)
+
+    @route("POST", "/account/autosuspend/restore", "super")
+    def autosuspend_restore(self, req, sess, ctx):
+        """Pulihkan akun yang ditangguhkan otomatis: izinkan kirim lagi dan mulai hitungan dari nol."""
+        email = self.need_account(req.f("email"))
+        to = "/account?email=" + quote(email)
+        if self.store.get_restrictions(email)["send"] == "allow":
+            return self.back(sess, req, "ok", "Pengiriman %s sudah diizinkan." % email, to=to)
+        noted = self.autosuspend.restore(email)
+        self.log(sess, req, "pulihkan_otomatis", email)
+        msg = "Pengiriman %s dipulihkan. Hitungan batas dimulai dari nol." % email
+        if not noted:
+            msg += " Permintaan ke mailserver gagal ditulis, akun bisa terdeteksi lagi bila masih di atas batas (lihat docs/AKUN-SPAM.md)."
+        return self.back(sess, req, "ok", msg, to=to)
 
     @route("POST", "/password/generate", "any")
     def password_generate(self, req, sess, ctx):
@@ -1050,4 +1079,6 @@ def serve(cfg: Config):
     srv = ThreadingHTTPServer((cfg.bind, cfg.port), make_handler(app))
     srv.daemon_threads = True
     threading.Thread(target=app.maintenance_loop, daemon=True, name="audit-prune").start()
+    if cfg.auto_suspend:
+        threading.Thread(target=app.autosuspend.run, daemon=True, name="autosuspend").start()
     return srv

@@ -25,6 +25,12 @@ grep -qx 'siti@contoh.go.id:512M' "$DMS_QUOTAS_FILE" || fail "kuota bawaan siti"
 grep -q 'bad@' "$DMS_QUOTAS_FILE" && fail "akun ditolak tidak boleh punya kuota"
 grep -q '^Budi@Contoh.go.id|{SHA512-CRYPT}\$6\$' "$DMS_ACCOUNTS_FILE" || fail "akun budi"
 
+# Tanpa DEFAULT_QUOTA_MB (dan tanpa .env) kuota bawaan 50
+printf 'email,old_password,new_password,quota_mb\nbaru@contoh.go.id,x,passwordbaru000,\n' > "$tmp/c.csv"
+mkdir -p "$tmp/d"
+env -u DEFAULT_QUOTA_MB DMS_ACCOUNTS_FILE="$tmp/d/a.cf" DMS_QUOTAS_FILE="$tmp/d/q.cf" bash "$here/scripts/add-accounts-from-csv.sh" "$tmp/c.csv" >/dev/null 2>&1 || true
+if [[ ! -f "$here/.env" ]]; then grep -qx 'baru@contoh.go.id:50M' "$tmp/d/q.cf" || fail "kuota bawaan harus 50"; fi
+
 # Menjalankan ulang mengganti baris, tidak menggandakan
 printf 'email,old_password,new_password,quota_mb\nbudi@contoh.go.id,x,passwordbaru789,4096\n' > "$tmp/b.csv"
 bash "$here/scripts/add-accounts-from-csv.sh" "$tmp/b.csv" >/dev/null 2>&1
