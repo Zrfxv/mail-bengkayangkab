@@ -76,7 +76,7 @@ Akun yang mengirim jauh di atas kewajaran ditangguhkan sendiri, tanpa menunggu a
 | `AUTO_SUSPEND_ACTION` | `hold` | `hold` atau `suspend`, lihat di bawah |
 | `AUTO_SUSPEND_EXEMPT` | kosong | alamat lengkap yang dikecualikan, dipisah koma |
 
-Satu surel ke 30 penerima dihitung 30. Yang dihitung hanya surel yang dikirim lewat login SMTP (port 587/465, termasuk webmail). Setelah mengubah `.env`, jalankan `docker compose up -d --force-recreate mailserver admin`.
+Satu surel ke 30 penerima dihitung 30. Penerima dihitung setelah alias diperluas (angka `nrcpt` Postfix), jadi satu surel ke alias grup internal beranggota 120 orang dihitung 120 dan dapat memicu batas. Masukkan pengirim yang rutin menulis ke alias besar ke `AUTO_SUSPEND_EXEMPT`, atau naikkan batasnya. Yang dihitung hanya surel yang dikirim lewat login SMTP (port 587/465, termasuk webmail). Setelah mengubah `.env`, jalankan `docker compose up -d --force-recreate mailserver admin`.
 
 * **hold** (disarankan): surel baru dari akun itu diterima server lalu ditahan di antrean untuk diperiksa (menu **Antrean tahan**). Bila ternyata salah deteksi, surel bisa dilepas dan tidak hilang.
 * **suspend**: pengiriman ditolak dengan galat 550. Lebih tegas, tetapi surel yang sah pada saat itu gagal terkirim.
@@ -126,7 +126,7 @@ Pemilik akun melihat kartu pemberitahuan di kiri bawah webmail (mail dan setting
 
 Saat mengirim dari akun yang ditangguhkan, Roundcube menampilkan pesan yang sama, bukan galat SMTP mentah. Kartu dapat ditutup dengan tanda silang dan muncul lagi saat halaman dimuat ulang.
 
-Cara kerjanya: `config/dms/account-status.sh` (dijalankan `user-patches.sh` tiap 2 detik sebagai root di mailserver) membaca `postfix-send-access.cf`, `postfix-receive-access.cf`, dan `autosuspend-events.tsv`, lalu menulis `data/holdq/out/account-status.tsv` secara atomik: baris `#generated<TAB>epoch`, lalu satu baris per akun yang dibatasi (`email`, kirim `allow|hold|suspend`, terima `allow|suspend`, otomatis `0|1`). Berkas ditulis ulang dalam sekitar 2 detik setelah berkas pembatasan berubah, dan tiap 30 detik sebagai detak jantung. Plugin `branding` membacanya dengan parsing ketat dan **diam** bila berkas hilang, rusak, atau lebih tua dari 5 menit, jadi kegagalan penulis status tidak mengganggu webmail. Kolom otomatis adalah perkiraan terbaik.
+Cara kerjanya: `config/dms/account-status.sh` (dijalankan `user-patches.sh` tiap 2 detik sebagai root di mailserver) membaca `postfix-send-access.cf`, `postfix-receive-access.cf`, lalu menulis `data/holdq/status/account-status.tsv` secara atomik (folder `status` khusus; Roundcube hanya memasang folder ini, bukan `out`): baris `#generated<TAB>epoch`, lalu satu baris per akun yang dibatasi (`email`, kirim `allow|hold|suspend`, terima `allow|suspend`). Berkas ditulis ulang dalam sekitar 2 detik setelah berkas pembatasan berubah, dan tiap 30 detik sebagai detak jantung. Plugin `branding` membacanya dengan parsing ketat dan **diam** bila berkas hilang, rusak, atau lebih tua dari 5 menit, jadi kegagalan penulis status tidak mengganggu webmail.
 
 Batasan: Dovecot memberi jawaban gagal yang sama untuk kata sandi salah dan akun yang dinonaktifkan, jadi Roundcube tidak bisa membedakannya saat login. Halaman login hanya menambahkan catatan agar menghubungi Diskominfo bila kata sandi benar tetapi tidak bisa masuk. Tes: `bash scripts/tests/test-account-status.sh`.
 

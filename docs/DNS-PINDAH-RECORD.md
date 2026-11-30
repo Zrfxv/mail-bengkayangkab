@@ -40,7 +40,7 @@ Kebijakan MTA-STS bukan rekaman DNS. Caddy menyajikannya di `https://mta-sts.ben
 
 **Catatan SPF.** Bila situs di cPanel mengirim surel atas nama domain (formulir kontak, notifikasi aplikasi), tambahkan `a`, `ip4:` atau `include:` server itu sebelum `~all`. Satu domain hanya boleh punya satu rekaman TXT SPF. Gabungkan, jangan buat dua.
 
-**Catatan nilai lama.** Rekaman yang sudah ada di zona (mis. `A mail`, `MX`, SPF lama) diubah hanya pada hari pengalihan. Rekaman baru yang tidak bentrok (`mta-sts`, `_mta-sts`, `_smtp._tls`, `mail._domainkey`, `admin-mail`, `CAA`) aman ditambahkan lebih awal. `_dmarc` dan SPF baru ikut hari pengalihan bila rekaman lama sudah ada, karena satu nama tidak boleh punya dua rekaman SPF atau DMARC.
+**Catatan nilai lama.** Rekaman yang sudah ada di zona (mis. `A mail`, `MX`, SPF lama) diubah pada hari pengalihan, kecuali SPF: SPF lama boleh disunting di tempat (satu rekaman, jangan buat kedua) dan `ip4:` server baru boleh ditambahkan lebih awal, lihat "Persiapan sebelum cutover" di bawah. Rekaman baru yang tidak bentrok (`mta-sts`, `_mta-sts`, `_smtp._tls`, `mail._domainkey`, `admin-mail`, `CAA`) aman ditambahkan lebih awal. `_dmarc` ikut hari pengalihan bila rekaman lama sudah ada, karena satu nama tidak boleh punya dua rekaman DMARC.
 
 ## Persiapan sebelum cutover (aman dilakukan sekarang)
 

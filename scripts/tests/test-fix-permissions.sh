@@ -29,7 +29,7 @@ grep -q 'data/mail-state' "$tmp/log" && fail "mail-state tidak boleh disentuh"
 [[ $(stat -c %a "$tmp/repo/data/certs") == 700 ]] || fail "data/certs harus 700"
 [[ $(stat -c %a "$tmp/repo/data/usage") == 755 ]] || fail "data/usage harus 755"
 grep -qx 'chown 10001:10001 data/holdq/req' "$tmp/log" || fail "data/holdq/req harus milik panel"
-grep -qx 'chown root:root data/holdq data/holdq/out' "$tmp/log" || fail "data/holdq dan out harus root"
+grep -qx 'chown root:root data/holdq data/holdq/out data/holdq/status' "$tmp/log" || fail "data/holdq dan out harus root"
 [[ $(stat -c %a "$tmp/repo/data/holdq/req") == 755 ]] || fail "data/holdq/req harus 755"
 
 # UID dari lingkungan dipakai; idempoten

@@ -4,7 +4,7 @@
  * (dipasang di plugins/branding_assets/custom.css, lihat docker-compose.yml).
  * Juga menampilkan pemberitahuan bila akun yang masuk sedang dibatasi (kirim ditahan/ditangguhkan, terima
  * ditangguhkan) atau kotak surel hampir/sudah penuh. Status dibaca HANYA-BACA dari
- * /var/holdq/out/account-status.tsv (mount ro data/holdq/out, ditulis config/dms/account-status.sh).
+ * /var/holdq/status/account-status.tsv (mount ro data/holdq/status, ditulis config/dms/account-status.sh).
  */
 class branding extends rcube_plugin
 {
@@ -70,7 +70,7 @@ class branding extends rcube_plugin
         if ($user === '' || strpos($user, '@') === false) {
             return null;
         }
-        $file = $rcmail->config->get('branding_status_file', '/var/holdq/out/account-status.tsv');
+        $file = $rcmail->config->get('branding_status_file', '/var/holdq/status/account-status.tsv');
         if (!is_string($file) || !is_file($file) || !is_readable($file)) {
             return null;
         }
@@ -86,7 +86,7 @@ class branding extends rcube_plugin
         }
         foreach ($lines as $line) {
             $f = explode("\t", rtrim($line, "\r"));
-            if (count($f) !== 4 || strtolower($f[0]) !== $user) {
+            if (count($f) !== 3 || strtolower($f[0]) !== $user) {
                 continue;
             }
             if (!in_array($f[1], ['allow', 'hold', 'suspend'], true) || !in_array($f[2], ['allow', 'suspend'], true)) {

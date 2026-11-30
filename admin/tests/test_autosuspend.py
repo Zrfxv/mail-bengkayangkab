@@ -229,6 +229,14 @@ class AutoSuspendWebTest(unittest.TestCase):
         self.assertEqual(self.app.store.get_restrictions(A)["send"], "allow")
         self.assertEqual([rd(os.path.join(self.hq, "req", n)) for n in os.listdir(os.path.join(self.hq, "req"))], ["autoclear %s\n" % A])
 
+    def test_manual_allow_without_auto_record_still_requests_autoclear(self):
+        self.app.store.set_send(A, "hold")
+        self.app.autosuspend.records = lambda *a, **k: {}
+        self.c.req("GET", "/accounts")
+        self.c.post("/account/restrictions", email=A, send="allow")
+        self.assertEqual(self.app.store.get_restrictions(A)["send"], "allow")
+        self.assertEqual([rd(os.path.join(self.hq, "req", n)) for n in os.listdir(os.path.join(self.hq, "req"))], ["autoclear %s\n" % A])
+
     def test_heartbeat_warning_when_detector_stale(self):
         with open(self.app.autosuspend.events_path, "w") as f:
             f.write("#generated\t%d\n" % (self.now - 7200))

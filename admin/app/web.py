@@ -786,8 +786,8 @@ class App:
         changed = []
         for key in ("send", "receive", "login"):
             if key in want and want[key] != cur[key]:
-                if key == "send" and want[key] == "allow" and email in self.autosuspend.records():
-                    self.autosuspend.restore(email)   # catat juga titik awal hitungan di mailserver
+                if key == "send" and want[key] == "allow" and self.cfg.auto_suspend:
+                    self.autosuspend.restore(email)   # catat juga titik awal hitungan di mailserver, ada rekaman atau tidak
                 elif key == "send":
                     self.store.set_send(email, want[key])
                 elif key == "receive":

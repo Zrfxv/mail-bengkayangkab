@@ -60,7 +60,7 @@ if (( fresh_env )) && (( mem_mb >= 3500 )); then
 fi
 load_env
 
-mkdir -p data/{mail-data,mail-state,mail-logs,usage,holdq/req,holdq/out,certs,caddy,roundcube/db} backups migration/logs
+mkdir -p data/{mail-data,mail-state,mail-logs,usage,holdq/req,holdq/out,holdq/status,certs,caddy,roundcube/db} backups migration/logs
 # Pemilik dan izin semua folder data (rekursif, idempoten): lihat scripts/fix-permissions.sh
 "$ROOT_DIR/scripts/fix-permissions.sh" || die "Gagal mengatur izin data (jalankan dengan sudo)."
 
@@ -102,7 +102,8 @@ IP=$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null || echo "IP_PUBLIK
 dkim_file=$(find config/dms/rspamd/dkim config/dms/opendkim/keys -type f \( -name "*public.dns.txt" -o -name mail.txt \) 2>/dev/null | head -1 || true)
 
 SPF_IP=""
-[[ "$IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] && SPF_IP=" ip4:${IP}"
+if [[ "$IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then SPF_IP=" ip4:${IP}"
+elif [[ "$IP" == *:* && "$IP" =~ ^[0-9A-Fa-f:.]+$ ]]; then SPF_IP=" ip6:${IP}"; fi
 
 cat <<EOF_DNS
 

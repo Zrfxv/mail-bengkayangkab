@@ -19,15 +19,13 @@ printf '%s\n' \
   'lolos@x.go.id	OK' > "$tmp/send.cf"
 printf '%s\n' 'recv@x.go.id	450 4.7.1 Kotak surel penerima ditangguhkan sementara, coba kirim lagi nanti' \
   'susp@x.go.id	450 4.7.1 x' > "$tmp/recv.cf"
-printf '#generated\t100\n100\tauto@x.go.id\thold\t1\t2\t3\tjam\n100\tsusp@x.go.id\thold\t1\t2\t3\tjam\n' > "$tmp/out/autosuspend-events.tsv"
 
 run 1000
 [[ "$(head -n1 "$OUTF")" == $'#generated\t1000' ]] || fail "header"
-grep -qx $'auto@x.go.id\thold\tallow\t1' "$OUTF" || fail "auto hold"
-grep -qx $'held@x.go.id\thold\tallow\t0' "$OUTF" || fail "held (huruf kecil, manual)"
-grep -qx $'recv@x.go.id\tallow\tsuspend\t0' "$OUTF" || fail "recv"
-# susp: tabel kirim suspend, kejadian terakhir hold -> bukan otomatis
-grep -qx $'susp@x.go.id\tsuspend\tsuspend\t0' "$OUTF" || fail "susp"
+grep -qx $'auto@x.go.id\thold\tallow' "$OUTF" || fail "auto hold"
+grep -qx $'held@x.go.id\thold\tallow' "$OUTF" || fail "held (huruf kecil)"
+grep -qx $'recv@x.go.id\tallow\tsuspend' "$OUTF" || fail "recv"
+grep -qx $'susp@x.go.id\tsuspend\tsuspend' "$OUTF" || fail "susp"
 grep -q 'bad;rm' "$OUTF" && fail "alamat tidak valid lolos"
 grep -q 'lolos' "$OUTF" && fail "OK tidak boleh tercatat"
 [[ "$(grep -vc '^#' "$OUTF")" == 4 ]] || fail "jumlah baris"
@@ -39,10 +37,10 @@ run 1031; [[ "$(head -n1 "$OUTF")" == $'#generated\t1031' ]] || fail "detak jant
 # Perubahan berkas langsung ditulis ulang (pemulihan akun)
 sleep 1.1; grep -v '^susp@' "$tmp/send.cf" > "$tmp/send2.cf"; mv "$tmp/send2.cf" "$tmp/send.cf"
 run 1032
-grep -qx $'susp@x.go.id\tallow\tsuspend\t0' "$OUTF" || fail "pemulihan kirim"
+grep -qx $'susp@x.go.id\tallow\tsuspend' "$OUTF" || fail "pemulihan kirim"
 [[ "$(head -n1 "$OUTF")" == $'#generated\t1032' ]] || fail "perubahan harus segera ditulis"
 # Semua dipulihkan: hanya header
-sleep 1.1; : > "$tmp/send.cf"; : > "$tmp/recv.cf"; rm -f "$tmp/out/autosuspend-events.tsv"
+sleep 1.1; : > "$tmp/send.cf"; : > "$tmp/recv.cf"
 run 1033
 [[ "$(wc -l < "$OUTF")" == 1 ]] || fail "harus hanya header"
 # Tidak ada berkas sementara tersisa

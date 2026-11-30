@@ -132,7 +132,7 @@ services:
       - ./branding:/var/www/html/plugins/branding_assets:ro
       # Status pembatasan akun (account-status.tsv) untuk pemberitahuan di webmail. Folder, bukan satu berkas,
       # karena berkas diganti atomik. HANYA ro: Roundcube tidak boleh menulis, dan config/dms (hash kata sandi) tidak dipasang.
-      - ./data/holdq/out:/var/holdq/out:ro
+      - ./data/holdq/status:/var/holdq/status:ro
       - ./branding/favicon.ico:/var/www/html/skins/elastic/images/favicon.ico:ro
       # Halaman kosong panel pratinjau (lambang berbayang, mengikuti mode terang dan gelap)
       - ./branding/watermark.html:/var/www/html/skins/elastic/watermark.html:ro
