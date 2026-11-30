@@ -4,8 +4,14 @@ Folder ini dipasang ke `/tmp/docker-mailserver`. File berikut dibuat otomatis
 dan tidak di-commit (berisi data akun dan kunci): `postfix-accounts.cf`,
 `postfix-virtual.cf`, `dovecot-quotas.cf`, `opendkim/`, `rspamd/dkim/`.
 
-- `dovecot.cf`: penyetelan Dovecot tambahan.
+- `dovecot.cf`: penyetelan Dovecot tambahan. Sintaks harus Dovecot 2.4 (DMS 16 ke atas).
+- `user-patches.sh` dan `quota-warning.sh`: DMS menjalankan `user-patches.sh` saat mulai, yang memasang `quota-warning.sh` (surel peringatan kuota 80%, 95%, dan pulih, berbahasa Indonesia) menggantikan skrip bawaan DMS. Kuota bawaan akun dari `DEFAULT_QUOTA_MB` (lewat `POSTFIX_MAILBOX_SIZE_LIMIT` di compose), bukan dari `dovecot.cf`.
+- `usage-report.sh`: dijalankan `user-patches.sh` saat kontainer mulai dan lalu tiap 5 menit (loop latar, bukan cron), menulis `/var/usage/usage-report.tsv` (host: `data/usage/`) yang dibaca panel admin. Periksa dengan `scripts/check-usage-report.sh`.
+- Berkas di folder ini yang dijalankan DMS sebagai root dipasang ro di kontainer `admin` (lihat `docker-compose.yml`).
+- `postfix-main.cf`: penguatan Postfix (VRFY mati, batas laju AUTH, banner).
+- `rspamd/override.d/ratelimit.conf`: batas kirim per akun lewat Rspamd.
 - Kunci DKIM dibuat oleh `scripts/setup.sh` (`setup config dkim`).
 - Batas ukuran pesan diatur lewat `MESSAGE_SIZE_LIMIT` di `.env`.
 - Kuota per akun diatur lewat kolom `quota_mb` di CSV akun.
-- Alias postmaster dibuat oleh `scripts/setup.sh`.
+- `fail2ban-jail.cf`: mengecualikan localhost dan subnet `mailnet` (172.28.0.0/24) dari pemblokiran, agar kegagalan login webmail tidak memblokir kontainer Roundcube.
+- `scripts/setup.sh` tidak membuat alias postmaster. Buat akun `ADMIN_EMAIL` lewat CSV akun, atau alias dengan `docker exec mailserver setup alias add postmaster@DOMAIN tujuan@DOMAIN`.

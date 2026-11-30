@@ -1,15 +1,161 @@
+{
+	servers {
+		# HTTP/3 (UDP 443) tidak dipublikasikan, jadi hanya HTTP/1.1 dan HTTP/2
+		protocols h1 h2
+		timeouts {
+			read_header 10s
+			read_body 5m
+			write 5m
+			idle 2m
+		}
+	}
+}
+
+# Header keamanan bersama untuk semua situs
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age={$HSTS_MAX_AGE:31536000}; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Resource-Policy "same-origin"
+		-Server
+		-X-Powered-By
+	}
+}
+
 {$MAIL_HOSTNAME} {
 	# CADDY_TLS=internal untuk uji, atau alamat email untuk Let's Encrypt
-	tls {$CADDY_TLS}
-	encode gzip
-	header {
-		Strict-Transport-Security "max-age=31536000"
-		X-Content-Type-Options "nosniff"
-		X-Frame-Options "SAMEORIGIN"
-		Referrer-Policy "same-origin"
+	tls {$CADDY_TLS} {
+		protocols tls1.2 tls1.3
 	}
+	encode zstd gzip
+	import security_headers
+
+	# CSP untuk Roundcube Elastic: skrip inline dan eval dipakai Roundcube sendiri
+	# (program/js/app.js memanggil eval pada respons AJAX), tanpa sumber luar.
+	# Gambar jarak jauh dalam surel tidak dimuat (sejalan dengan show_images=0).
+	# Bila UI rusak, ganti nama header menjadi Content-Security-Policy-Report-Only
+	# lalu baca konsol browser (lihat docs/KEAMANAN.md).
+	header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob: data:; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+	header X-Frame-Options "SAMEORIGIN"
+
 	request_body {
 		max_size 30MB
 	}
-	reverse_proxy roundcube:80
+
+	# Jangan catat cookie sesi dan header otorisasi
+	log {
+		output stderr
+		format filter {
+			request>headers>Cookie delete
+			request>headers>Authorization delete
+			wrap json
+		}
+	}
+
+	# Berkas internal, instalasi, dan dokumentasi tidak boleh dapat diakses dari luar
+	@blocked {
+		path_regexp blocked (?i)^/(installer(\.php)?|config|logs|temp|SQL|bin|vendor|tests|docs)(/|$)
+	}
+	@dotfiles {
+		path_regexp dotfiles (?i)(^|/)\.(ht|git|svn|env|DS_Store|idea)
+	}
+	@docfiles {
+		path_regexp docfiles (?i)(^|/)(README|CHANGELOG|LICENSE|INSTALL|UPGRADING|SECURITY|composer)[^/]*$
+	}
+	@sourcefiles {
+		path_regexp sourcefiles (?i)^/(plugins|skins|program)/.+\.(inc|inc\.php|php|sh|dist|sample|lock|md|json|yml|yaml|sql)$
+	}
+	respond @blocked 404
+	respond @dotfiles 404
+	respond @docfiles 404
+	respond @sourcefiles 404
+
+	reverse_proxy roundcube:80 {
+		# Caddy adalah proxy terluar: X-Forwarded-For dari klien dibuang dan diisi IP asli secara bawaan
+		header_up X-Real-IP {remote_host}
+		header_down -Server
+		header_down -X-Powered-By
+	}
+}
+
+# Panel admin akun email. Hostname terpisah dari webmail agar cookie, CSP, dan batas IP terisolasi.
+# ADMIN_ALLOW berisi daftar CIDR yang boleh mengakses (pisah spasi). Bawaan terbuka untuk semua;
+# di produksi batasi ke IP kantor atau VPN (docs/PANDUAN-DEPLOY.md bagian panel admin).
+# remote_ip memakai alamat TCP langsung; Caddy ini proxy terluar, jadi nilainya IP klien sebenarnya.
+{$ADMIN_HOSTNAME} {
+	tls {$CADDY_TLS} {
+		protocols tls1.2 tls1.3
+	}
+	encode zstd gzip
+	import security_headers
+
+	# Sama dengan CSP aplikasi (admin/app/web.py): tanpa skrip atau gaya inline, tanpa sumber luar
+	header Content-Security-Policy "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+	header X-Frame-Options "DENY"
+	header X-Robots-Tag "noindex, nofollow"
+	header Referrer-Policy "no-referrer"
+
+	@denied not remote_ip {$ADMIN_ALLOW:0.0.0.0/0 ::/0}
+	respond @denied "Forbidden" 403
+
+	# Mesin pencari: robots.txt melarang semua, ditambah header X-Robots-Tag di atas
+	handle /robots.txt {
+		header Content-Type "text/plain; charset=utf-8"
+		respond `User-agent: *
+Disallow: /
+` 200
+	}
+
+	# Lapisan kedua (opsional): HTTP basic auth sebelum halaman login panel.
+	# Aktif hanya bila ADMIN_BASIC_HASH di .env terisi (hash bcrypt dari scripts/admin-basic-auth.sh).
+	# Docker Compose selalu menyetel variabel ini, dan {$VAR:bawaan} Caddy hanya berlaku bila variabel TIDAK
+	# disetel. Karena itu compose memberi bawaan "nonaktif" (bukan kosong; kosong membuat basic_auth gagal
+	# dimuat). "nonaktif" dan tak disetel sama-sama berarti mati: matcher tidak cocok.
+	@basic_on expression "{$ADMIN_BASIC_HASH:nonaktif}" != "nonaktif" && "{$ADMIN_BASIC_HASH:nonaktif}" != ""
+	basic_auth @basic_on {
+		{$ADMIN_BASIC_USER:admin} {$ADMIN_BASIC_HASH:$2a$14$5GbxkA9ZkpkdJ.0OpAZML.6g4135ixLS.CUb5IqOnCSFWuokwhjmG}
+	}
+
+	request_body {
+		max_size 64KB
+	}
+
+	# Jangan catat cookie sesi dan header otorisasi
+	log {
+		output stderr
+		format filter {
+			request>headers>Cookie delete
+			request>headers>Authorization delete
+			wrap json
+		}
+	}
+
+	reverse_proxy admin:8080 {
+		# Caddy adalah proxy terluar: IP klien asli diteruskan sebagai X-Real-IP
+		header_up X-Real-IP {remote_host}
+		# Kredensial basic auth lapisan pertama tidak perlu sampai ke aplikasi
+		header_up -Authorization
+		header_down -Server
+	}
+}
+
+# Kebijakan MTA-STS (RFC 8461). Perlu rekaman DNS A untuk mta-sts.<domain> dan TXT _mta-sts.
+# Lihat docs/DNS-DAN-KEAMANAN.md.
+mta-sts.{$DOMAIN} {
+	tls {$CADDY_TLS} {
+		protocols tls1.2 tls1.3
+	}
+	import security_headers
+	handle /.well-known/mta-sts.txt {
+		root * /srv/mta-sts
+		rewrite * /mta-sts.txt
+		header Content-Type "text/plain; charset=utf-8"
+		file_server
+	}
+	handle {
+		respond 404
+	}
 }

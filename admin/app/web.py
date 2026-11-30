@@ -1,0 +1,803 @@
+"""Server HTTP kecil (http.server, berutas) dengan sesi, CSRF, lockout, dan header keamanan."""
+import hashlib
+import hmac
+import ipaddress
+import json
+import mimetypes
+import os
+import secrets
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, quote, urlsplit
+
+from . import auth, sha512crypt, validators, views
+from .audit import AuditLog
+from .config import Config
+from .fsutil import atomic_write
+from .dms_store import DmsStore, StoreError
+from .lastlogin import LastLogin
+from .usage import Usage
+
+CSP = ("default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; "
+       "connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+SEC_HEADERS = [
+    ("Content-Security-Policy", CSP), ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
+    ("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()"),
+    ("Cross-Origin-Opener-Policy", "same-origin"), ("Cross-Origin-Resource-Policy", "same-origin"),
+    ("X-Frame-Options", "DENY"), ("X-Robots-Tag", "noindex, nofollow"),
+]
+PAGE_SIZE = 25
+STATIC_FILES = {"style.css", "app.js", "theme.js", "logo.png", "favicon.ico"}
+FILTERS = ("all", "off", "near", "full")
+
+
+class Request:
+    def __init__(self, method, path, query, form, headers, cookies, ip):
+        self.method, self.path, self.query, self.form = method, path, query, form
+        self.headers, self.cookies, self.ip = headers, cookies, ip
+
+    def q(self, name, default=""):
+        v = self.query.get(name)
+        return v[0] if v else default
+
+    def f(self, name, default=""):
+        v = self.form.get(name)
+        return v[0] if v else default
+
+
+class Response:
+    def __init__(self, status=200, body=b"", ctype="text/html; charset=utf-8", headers=None, dynamic=True):
+        self.status, self.ctype, self.dynamic = status, ctype, dynamic
+        self.body = body.encode("utf-8") if isinstance(body, str) else body
+        self.headers = list(headers or [])
+
+
+def redirect(url, headers=None):
+    return Response(303, b"", headers=[("Location", url)] + list(headers or []))
+
+
+class Session:
+    def __init__(self, user=None, role=None, enroll=False):
+        self.sid = secrets.token_urlsafe(32)
+        self.csrf = secrets.token_urlsafe(32)
+        self.user, self.role, self.enroll = user, role, enroll
+        self.created = self.last = time.monotonic()
+        self.flash = []
+
+
+class Sessions:
+    MAX_ANON = 1000
+
+    def __init__(self, idle, absolute, clock=time.monotonic):
+        self.idle, self.absolute, self.clock = idle, absolute, clock
+        self._s = {}
+        self._lock = threading.Lock()
+
+    def create(self, user=None, role=None, enroll=False):
+        s = Session(user, role, enroll)
+        s.created = s.last = self.clock()
+        with self._lock:
+            self._purge()
+            if user is None:
+                anon = [k for k, v in self._s.items() if v.user is None]
+                for k in anon[:max(0, len(anon) - self.MAX_ANON + 1)]:
+                    del self._s[k]
+            self._s[s.sid] = s
+        return s
+
+    def _purge(self):
+        now = self.clock()
+        for k in [k for k, v in self._s.items() if now - v.last > self.idle or now - v.created > self.absolute]:
+            del self._s[k]
+
+    def get(self, sid):
+        if not sid:
+            return None
+        with self._lock:
+            s = self._s.get(sid)
+            if s is None:
+                return None
+            now = self.clock()
+            if now - s.last > self.idle or now - s.created > self.absolute:
+                del self._s[sid]
+                return None
+            s.last = now
+            return s
+
+    def destroy(self, sid):
+        with self._lock:
+            self._s.pop(sid, None)
+
+    def destroy_user(self, user):
+        with self._lock:
+            for k in [k for k, v in self._s.items() if v.user == user]:
+                del self._s[k]
+
+
+class Lockout:
+    """5 kegagalan bebas, lalu kunci 30 detik yang berlipat dua tiap kegagalan berikutnya (maks 15 menit).
+
+    Kunci dihitung dari string yang dikirim klien, bukan dari ada atau tidaknya akun, jadi nama yang tidak
+    ada diperlakukan sama persis dengan nama yang ada (tanpa enumerasi). Dengan path, keadaan disimpan di
+    berkas (kunci di-hash) agar tetap berlaku setelah kontainer dimulai ulang. Hitungan kegagalan
+    dilupakan setelah DECAY detik tanpa kegagalan baru."""
+    FREE = 5
+    DECAY = 24 * 3600
+    MAX_ENTRIES = 2000
+    SAVE_EVERY = 5
+
+    def __init__(self, clock=time.time, path=None):
+        self.clock = clock
+        self.path = path
+        self._d = {}
+        self._saved = 0.0
+        self._lock = threading.Lock()
+        if path:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    raw = json.load(f)
+                self._d = {k: tuple(v) for k, v in raw.items() if isinstance(v, list) and len(v) == 3}
+            except (OSError, ValueError, TypeError):
+                self._d = {}
+
+    def _k(self, key):
+        return hashlib.sha256(key.encode("utf-8", "replace")).hexdigest()[:32] if self.path else key
+
+    def _save(self):
+        if not self.path:
+            return
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            atomic_write(self.path, json.dumps({k: list(v) for k, v in self._d.items()}), 0o600)
+        except OSError:
+            pass
+
+    def remaining(self, key):
+        with self._lock:
+            rec = self._d.get(self._k(key))
+            return max(0.0, rec[1] - self.clock()) if rec else 0.0
+
+    def count(self, key):
+        with self._lock:
+            rec = self._d.get(self._k(key))
+            return rec[0] if rec else 0
+
+    def fail(self, key):
+        """Catat kegagalan. Kembalikan detik kunci yang baru berlaku (0 bila belum terkunci)."""
+        with self._lock:
+            now = self.clock()
+            if len(self._d) > self.MAX_ENTRIES:
+                # Hanya entri yang tidak sedang mengunci boleh dibuang (yang tertua lebih dulu).
+                idle = sorted(((k, v) for k, v in self._d.items() if v[1] <= now), key=lambda kv: kv[1][2])
+                for k, _ in idle[:max(len(idle) // 2, len(self._d) - self.MAX_ENTRIES)]:
+                    del self._d[k]
+            k = self._k(key)
+            if k not in self._d and len(self._d) > self.MAX_ENTRIES * 2:
+                return 0  # tabel penuh oleh kunci aktif: jangan tumbuh tanpa batas
+            n, _until, last = self._d.get(k, (0, 0, 0))
+            if now - last > self.DECAY:
+                n = 0
+            n += 1
+            wait = min(900, 30 * 2 ** (n - self.FREE)) if n >= self.FREE else 0
+            self._d[k] = (n, now + wait if wait else 0, now)
+            # Kunci baru ditulis segera; kegagalan biasa paling sering tiap SAVE_EVERY detik
+            if wait or now - self._saved >= self.SAVE_EVERY:
+                self._save()
+                self._saved = now
+            return wait
+
+    def success(self, key):
+        with self._lock:
+            if self._d.pop(self._k(key), None) is not None:
+                self._save()
+
+
+ROUTES = {}  # (method, path) -> (func name, access)
+
+
+def route(method, path, access):
+    def deco(fn):
+        ROUTES[(method, path)] = (fn.__name__, access)
+        return fn
+    return deco
+
+
+class App:
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+        self.store = DmsStore(cfg.dms_dir, cfg.data_dir, cfg.domain, cfg.default_quota_mb)
+        self.admins = auth.AdminStore(cfg.data_dir, cfg.domain)
+        self.audit = AuditLog(cfg.data_dir, cfg.audit_retention_days)
+        self._prune_audit()
+        self.usage = Usage(cfg.mail_dir, cfg.domain, background=True, report=cfg.usage_report)
+        self.last = LastLogin(cfg.mail_log)
+        self.sessions = Sessions(cfg.idle_timeout, cfg.absolute_timeout)
+        self.lock_user = Lockout(path=os.path.join(cfg.data_dir, "lockout-user.json"))
+        self.lock_ip = Lockout(path=os.path.join(cfg.data_dir, "lockout-ip.json"))
+        self._alert_lock = threading.Lock()
+        self._alert_last = {}      # (ip, aksi) -> waktu catat terakhir, agar banjir percobaan tidak memenuhi audit
+        self._fail_window = (0, 0)  # (menit, jumlah baris login_gagal) per menit
+        self.cookie = "__Host-sid" if cfg.secure_cookie else "sid"
+
+    # ---- pemeliharaan ----------------------------------------------
+    def _prune_audit(self):
+        try:
+            n = self.audit.prune()
+            if n:
+                self.audit.log("-", "", "-", "audit_pangkas", "%d entri > %d hari" % (n, self.cfg.audit_retention_days))
+        except OSError as ex:
+            sys.stderr.write("pemangkasan audit gagal: %s\n" % type(ex).__name__)
+
+    def maintenance_loop(self, interval=3600, stop=None):
+        """Pangkas audit sekali sehari (dicek tiap jam). Dijalankan di utas latar oleh serve()."""
+        last = time.time()
+        while not (stop and stop.is_set()):
+            time.sleep(interval) if stop is None else stop.wait(interval)
+            if time.time() - last >= 86400:
+                last = time.time()
+                self._prune_audit()
+
+    def alert(self, ip, action, who="-", target="", result="ok", every=60):
+        """Tulis peringatan ke audit paling sering sekali per `every` detik per (ip, aksi)."""
+        now = time.time()
+        with self._alert_lock:
+            if now - self._alert_last.get((ip, action), 0) < every:
+                return False
+            self._alert_last[(ip, action)] = now
+            if len(self._alert_last) > 5000:
+                self._alert_last = {k: v for k, v in self._alert_last.items() if now - v < every}
+        self.audit.log(who, "", ip, action, target, result)
+        return True
+
+    # ---- inti ------------------------------------------------------
+    def client_ip(self, peer, headers):
+        try:
+            if ipaddress.ip_address(peer) in self.cfg.proxy_net():
+                real = headers.get("X-Real-IP", "").strip()
+                if real:
+                    return str(ipaddress.ip_address(real))
+        except ValueError:
+            pass
+        return peer
+
+    def handle(self, req: Request) -> Response:
+        if req.method == "GET" and req.path == "/healthz":
+            return Response(200, "ok\n", "text/plain; charset=utf-8", dynamic=False)
+        if req.method == "GET" and req.path.startswith("/static/"):
+            return self.static(req.path[8:])
+        sess = self.sessions.get(req.cookies.get(self.cookie))
+        new_cookie = None
+        if sess is None:
+            sess = self.sessions.create()
+            new_cookie = sess
+        ctx = {"user": sess.user, "role": sess.role, "csrf": sess.csrf, "flash": []}
+        entry = ROUTES.get((req.method, req.path))
+        if entry is None:
+            known = any(p == req.path for (_m, p) in ROUTES)
+            resp = self.err(ctx, 405 if known else 404, "Metode tidak diizinkan." if known else "Halaman tidak ditemukan.")
+        else:
+            name, access = entry
+            resp = self.dispatch(req, sess, ctx, name, access)
+        if new_cookie is not None:
+            resp.headers.append(("Set-Cookie", self.cookie_header(new_cookie.sid)))
+        return resp
+
+    def cookie_header(self, sid, clear=False):
+        v = "%s=%s; Path=/; HttpOnly; SameSite=Strict" % (self.cookie, "" if clear else sid)
+        if self.cfg.secure_cookie:
+            v += "; Secure"
+        return v + ("; Max-Age=0" if clear else "")
+
+    def dispatch(self, req, sess, ctx, name, access):
+        if req.method == "POST":
+            origin = req.headers.get("Origin")
+            if origin and urlsplit(origin).netloc != req.headers.get("Host", ""):
+                return self.err(ctx, 403, "Asal permintaan ditolak.")
+            if not hmac.compare_digest(req.f("csrf").encode(), sess.csrf.encode()):
+                return self.err(ctx, 403, "Token keamanan tidak valid. Muat ulang halaman lalu coba lagi.")
+        if access != "public":
+            if not sess.user:
+                return redirect("/login")
+            if sess.enroll and name not in ("enroll_get", "enroll_post", "logout"):
+                return redirect("/enroll")
+            if access == "super" and sess.role != "superadmin":
+                self.audit.log(sess.user, sess.role, req.ip, "akses_ditolak", req.path, "403")
+                return self.err(ctx, 403, "Peran Anda tidak diizinkan melakukan ini.")
+        ctx["flash"], sess.flash = sess.flash, []
+        try:
+            return getattr(self, name)(req, sess, ctx)
+        except StoreError as ex:
+            return self.back(sess, req, "err", str(ex))
+
+    def err(self, ctx, code, text):
+        return Response(code, views.error_page(ctx, code, text))
+
+    def back(self, sess, req, kind, text, secret=None, to=None):
+        sess.flash.append((kind, text, secret))
+        return redirect(to or "/")
+
+    def static(self, name):
+        if name not in STATIC_FILES:
+            return Response(404, "tidak ditemukan", "text/plain; charset=utf-8", dynamic=False)
+        with open(os.path.join(self.cfg.static_dir, name), "rb") as f:
+            data = f.read()
+        ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        if name.endswith(".css") or name.endswith(".js"):
+            ctype += "; charset=utf-8"
+        return Response(200, data, ctype, [("Cache-Control", "public, max-age=3600")], dynamic=False)
+
+    def log(self, sess, req, action, target="", result="ok"):
+        self.audit.log(sess.user or "-", sess.role, req.ip, action, target, result)
+
+    # ---- login -----------------------------------------------------
+    @route("GET", "/login", "public")
+    def login_get(self, req, sess, ctx):
+        if sess.user:
+            return redirect("/")
+        return Response(200, views.login_page(ctx))
+
+    @route("POST", "/login", "public")
+    def login_post(self, req, sess, ctx):
+        username = req.f("username").strip().lower()[:64]
+        password = req.f("password")[:256]
+        ku, ki = "u:" + username, "i:" + req.ip
+        generic = "Nama admin, kata sandi, atau kode 2FA salah."
+        if self.lock_user.remaining(ku) > 0 or self.lock_ip.remaining(ki) > 0:
+            self.alert(req.ip, "login_terkunci", username or "-", "", "ditolak")
+            return Response(429, views.login_page(ctx, "Terlalu banyak percobaan. Coba lagi beberapa saat lagi."))
+        before = self.lock_user.count(ku)
+        res = self.admins.authenticate(username, password, req.f("code"), req.f("token"))
+        if res is None:
+            wait = max(self.lock_user.fail(ku), self.lock_ip.fail(ki))
+            self.log_failed_login(req, username)
+            if wait:
+                self.audit.log(username or "-", "", req.ip, "lockout_mulai", "%ds" % wait, "terkunci")
+            return Response(401, views.login_page(ctx, generic))
+        self.lock_user.success(ku)
+        self.lock_ip.success(ki)
+        self.sessions.destroy(sess.sid)  # rotasi sesi
+        state, role = res
+        new = self.sessions.create(username, role, enroll=(state == "enroll"))
+        self.audit.log(username, role, req.ip, "login", "", {"ok": "ok", "enroll": "perlu_2fa", "recovery": "kode_pemulihan"}[state])
+        if before >= 3:
+            self.audit.log(username, role, req.ip, "login_ok_setelah_gagal", "%d gagal sebelumnya" % before, "waspada")
+        if state == "recovery":
+            new.flash.append(("err", "Anda masuk dengan kode pemulihan (sisa %d). Buat ulang kode di menu Kode pemulihan 2FA bila perlu."
+                              % self.admins.recovery_left(username), None))
+        return redirect("/enroll" if state == "enroll" else "/", [("Set-Cookie", self.cookie_header(new.sid))])
+
+    def log_failed_login(self, req, username):
+        """Baris audit login_gagal (dicocokkan fail2ban) plus baris ke stderr kontainer. Dibatasi per menit."""
+        minute = int(time.time() // 60)
+        with self._alert_lock:
+            m, n = self._fail_window
+            n = n + 1 if m == minute else 1
+            self._fail_window = (minute, n)
+        sys.stderr.write("ADMIN_LOGIN_FAILED ip=%s\n" % req.ip)
+        if n <= 120:
+            self.audit.log(username or "-", "", req.ip, "login_gagal", "", "gagal")
+        elif n == 121:
+            self.audit.log("-", "", req.ip, "login_gagal_banjir", ">120 per menit, baris berikutnya dilewati", "waspada")
+
+    @route("POST", "/logout", "any")
+    def logout(self, req, sess, ctx):
+        self.log(sess, req, "logout")
+        self.sessions.destroy(sess.sid)
+        return redirect("/login", [("Set-Cookie", self.cookie_header("", clear=True))])
+
+    @route("GET", "/enroll", "any")
+    def enroll_get(self, req, sess, ctx):
+        if not sess.enroll:
+            return redirect("/")
+        secret = self.admins.get(sess.user)["totp"]
+        return Response(200, views.enroll_page(ctx, secret, auth.otpauth_uri(sess.user, secret)))
+
+    @route("POST", "/enroll", "any")
+    def enroll_post(self, req, sess, ctx):
+        if not sess.enroll:
+            return redirect("/")
+        codes = self.admins.confirm_enroll(sess.user, req.f("code"))
+        if codes:
+            sess.enroll = False
+            self.log(sess, req, "enroll_2fa")
+            return Response(200, views.recovery_page(ctx, codes, first=True))
+        self.log(sess, req, "enroll_2fa", "", "gagal")
+        return self.back(sess, req, "err", "Kode salah.", to="/enroll")
+
+    @route("GET", "/recovery", "any")
+    def recovery_get(self, req, sess, ctx):
+        return Response(200, views.recovery_manage_page(ctx, self.admins.recovery_left(sess.user)))
+
+    @route("POST", "/recovery", "any")
+    def recovery_post(self, req, sess, ctx):
+        # Kunci terpisah dari login: sesi curian tidak dapat mengunci admin dari halaman masuk
+        ku, ki = "r:" + sess.user, "r:" + req.ip
+        if self.lock_user.remaining(ku) > 0 or self.lock_ip.remaining(ki) > 0:
+            return self.back(sess, req, "err", "Terlalu banyak percobaan. Coba lagi beberapa saat lagi.", to="/recovery")
+        if not self.admins.verify_password(sess.user, req.f("password")[:256]):
+            self.lock_user.fail(ku)
+            self.lock_ip.fail(ki)
+            self.log(sess, req, "buat_ulang_kode_pemulihan", "", "gagal")
+            return self.back(sess, req, "err", "Kata sandi salah.", to="/recovery")
+        self.lock_user.success(ku)
+        self.lock_ip.success(ki)
+        try:
+            codes = self.admins.regenerate_recovery(sess.user)
+        except ValueError as ex:
+            return self.back(sess, req, "err", str(ex), to="/recovery")
+        self.log(sess, req, "buat_ulang_kode_pemulihan")
+        return Response(200, views.recovery_page(ctx, codes))
+
+    # ---- ringkasan dan akun ---------------------------------------
+    def rows(self):
+        quotas = self.store.quotas()
+        last = self.last.get()
+        out = []
+        for email, disabled in self.store.list_accounts():
+            local = email.split("@")[0]
+            used = self.usage.user_bytes(local)
+            q = quotas.get(email, self.cfg.default_quota_mb)
+            out.append({"email": email, "disabled": disabled, "used": used, "quota": q,
+                        "pct": views.pct(used, q), "pct_f": views.pct_exact(used, q), "last": last.get(email), "aliases": []})
+        return out
+
+    def usage_warning(self):
+        """Teks peringatan bila laporan pemakaian dari mailserver tidak ada atau macet, selain itu None."""
+        state, age = self.usage.report_state()
+        if state == "missing":
+            return ("Laporan pemakaian dari mailserver belum ada atau tidak terbaca, sehingga pemakaian tampil \"tidak diketahui\". "
+                    "Jalankan scripts/check-usage-report.sh di server, lalu buat ulang kontainer mailserver "
+                    "(docker compose up -d --force-recreate mailserver). Lihat PANDUAN-DEPLOY bagian 15.")
+        if state == "stale":
+            return ("Laporan pemakaian terakhir diperbarui %d menit lalu (seharusnya tiap 5 menit), angka di bawah bisa usang. "
+                    "Jalankan scripts/check-usage-report.sh di server." % (age // 60))
+        return None
+
+    @route("GET", "/", "any")
+    def dashboard(self, req, sess, ctx):
+        ctx["warn"] = self.usage_warning()
+        rows = self.rows()
+        total_used = sum(r["used"] or 0 for r in rows)
+        d = {"disk": self.usage.disk(), "count": len(rows), "disabled": sum(1 for r in rows if r["disabled"]),
+             "domains": [(self.cfg.domain, len(rows), total_used)],
+             "over": sorted(((r["email"], r["pct"]) for r in rows if r["pct"] is not None and r["pct"] >= 80), key=lambda x: -x[1])[:50]}
+        return Response(200, views.dashboard(ctx, d))
+
+    @staticmethod
+    def row_state(r):
+        """'off', 'full', 'near' atau 'ok' (kuota penuh = pemakaian sudah 100% atau lebih)."""
+        if r["disabled"]:
+            return "off"
+        p = r["pct_f"]
+        if p is None:
+            return "ok"
+        return "full" if p >= 100 else "near" if p >= 80 else "ok"
+
+    @route("GET", "/accounts", "any")
+    def accounts(self, req, sess, ctx):
+        ctx["warn"] = self.usage_warning()
+        q = req.q("q").strip().lower()[:64]
+        flt = req.q("filter") if req.q("filter") in FILTERS else "all"
+        sort = "usage" if req.q("sort") == "usage" else "email"
+        desc = req.q("dir") == "desc"
+        rows = [r for r in self.rows() if q in r["email"]]
+        counts = {"all": len(rows)}
+        for r in rows:
+            r["state"] = self.row_state(r)
+        counts["off"] = sum(1 for r in rows if r["disabled"])
+        counts["near"] = sum(1 for r in rows if r["state"] == "near")
+        counts["full"] = sum(1 for r in rows if r["state"] == "full")
+        if flt == "off":
+            rows = [r for r in rows if r["disabled"]]
+        elif flt in ("near", "full"):
+            rows = [r for r in rows if r["state"] == flt]
+        if sort == "usage":
+            rows.sort(key=lambda r: (r["pct_f"] is None, r["pct_f"] or 0), reverse=desc)
+        else:
+            rows.sort(key=lambda r: r["email"], reverse=desc)
+        total = len(rows)
+        pages = max(1, -(-total // PAGE_SIZE))
+        try:
+            page = min(max(1, int(req.q("page", "1"))), pages)
+        except ValueError:
+            page = 1
+        shown = rows[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]
+        amap = {}
+        for src, targets in self.store.list_aliases():
+            for t in targets:
+                amap.setdefault(t.lower(), []).append(src)
+        for r in shown:
+            r["aliases"] = amap.get(r["email"], [])
+        d = {"rows": shown, "q": q, "sort": sort, "dir": "desc" if desc else "asc", "filter": flt, "counts": counts,
+             "total": total, "pages": pages, "page": page, "size": PAGE_SIZE}
+        return Response(200, views.accounts_page(ctx, d))
+
+    @route("POST", "/accounts/bulk-delete", "super")
+    def bulk_delete(self, req, sess, ctx):
+        emails = []
+        for raw in self.emails_from(req):
+            try:
+                em = self.need_account(raw)
+            except StoreError:
+                continue
+            if em not in emails:
+                emails.append(em)
+        if not emails:
+            return self.back(sess, req, "err", "Tidak ada akun yang dipilih.", to="/accounts")
+        if req.f("confirm") != "ya":
+            return Response(200, views.bulk_confirm_page(ctx, emails))
+        for em in emails:
+            self.store.delete_account(em)
+            self.log(sess, req, "hapus_akun", em)
+        return self.back(sess, req, "ok", "%d akun dihapus. Data surel di disk perlu dibersihkan manual." % len(emails), to="/accounts")
+
+    @staticmethod
+    def emails_from(req):
+        return (req.form.get("emails") or [])[:100]
+
+    def need_account(self, email):
+        email = (email or "").strip().lower()
+        if not validators.valid_email(email, self.cfg.domain) or not self.store.has_account(email):
+            raise StoreError("Akun tidak ditemukan.")
+        return email
+
+    @route("GET", "/account", "any")
+    def account_get(self, req, sess, ctx):
+        try:
+            email = self.need_account(req.q("email"))
+        except StoreError as ex:
+            return self.err(ctx, 404, str(ex))
+        used = self.usage.user_bytes(email.split("@")[0])
+        q = self.store.quota_mb(email)
+        dis = dict(self.store.list_accounts()).get(email, False)
+        return Response(200, views.account_page(ctx, {"email": email, "used": used, "quota": q, "pct": views.pct(used, q),
+                                                      "disabled": dis, "last": self.last.get().get(email)}))
+
+    def pick_password(self, req, username):
+        """Kembalikan (kata sandi, tampilkan_sekali). Lempar StoreError bila tidak lolos kebijakan."""
+        if req.f("generate"):
+            return auth.generate_password(16), True
+        pw = req.f("password")
+        err = auth.check_password(pw, username, self.cfg.domain)
+        if err:
+            raise StoreError(err)
+        return pw, False
+
+    @route("GET", "/accounts/new", "super")
+    def new_get(self, req, sess, ctx):
+        return Response(200, views.new_account_page(ctx, self.cfg.domain, self.cfg.default_quota_mb))
+
+    def parse_quota(self, text):
+        try:
+            mb = int(text)
+        except ValueError:
+            raise StoreError("Kuota harus berupa angka (MB).")
+        if not self.cfg.quota_min_mb <= mb <= self.cfg.quota_max_mb:
+            raise StoreError("Kuota harus antara %d dan %d MB." % (self.cfg.quota_min_mb, self.cfg.quota_max_mb))
+        return mb
+
+    @route("POST", "/accounts/new", "super")
+    def new_post(self, req, sess, ctx):
+        local = req.f("local").strip().lower()
+        try:
+            if not validators.valid_local(local):
+                raise StoreError("Nama email hanya boleh huruf kecil, angka, titik, garis bawah, dan strip (tanpa @).")
+            email = "%s@%s" % (local, self.cfg.domain)
+            mb = self.parse_quota(req.f("quota_mb"))
+            pw, show = self.pick_password(req, local)
+            self.store.add_account(email, sha512crypt.hash_password(pw), mb)
+        except StoreError as ex:
+            self.log(sess, req, "tambah_akun", local[:64], "gagal")
+            return Response(400, views.new_account_page({**ctx, "flash": [("err", str(ex), None)]}, self.cfg.domain,
+                                                         self.cfg.default_quota_mb, {"local": local, "quota_mb": req.f("quota_mb")}))
+        self.log(sess, req, "tambah_akun", email)
+        return self.back(sess, req, "ok", "Akun %s dibuat." % email, pw if show else None, "/account?email=" + quote(email))
+
+    @route("POST", "/account/password", "any")
+    def account_password(self, req, sess, ctx):
+        email = self.need_account(req.f("email"))
+        to = "/account?email=" + quote(email)
+        try:
+            pw, show = self.pick_password(req, email)
+        except StoreError as ex:
+            return self.back(sess, req, "err", str(ex), to=to)
+        self.store.set_password(email, sha512crypt.hash_password(pw))
+        self.log(sess, req, "reset_password", email)
+        return self.back(sess, req, "ok", "Kata sandi %s diubah." % email, pw if show else None, to)
+
+    @route("POST", "/account/quota", "super")
+    def account_quota(self, req, sess, ctx):
+        email = self.need_account(req.f("email"))
+        to = "/account?email=" + quote(email)
+        try:
+            mb = self.parse_quota(req.f("quota_mb"))
+        except StoreError as ex:
+            return self.back(sess, req, "err", str(ex), to=to)
+        self.store.set_quota(email, mb)
+        self.log(sess, req, "ubah_kuota", "%s=%dM" % (email, mb))
+        return self.back(sess, req, "ok", "Kuota %s menjadi %d MB." % (email, mb), to=to)
+
+    @route("POST", "/account/toggle", "super")
+    def account_toggle(self, req, sess, ctx):
+        email = self.need_account(req.f("email"))
+        disable = req.f("state") == "disable"
+        self.store.set_disabled(email, disable)
+        self.log(sess, req, "nonaktifkan" if disable else "aktifkan", email)
+        return self.back(sess, req, "ok", "Akun %s %s." % (email, "dinonaktifkan" if disable else "diaktifkan"),
+                         to="/account?email=" + quote(email))
+
+    @route("POST", "/account/delete", "super")
+    def account_delete(self, req, sess, ctx):
+        email = self.need_account(req.f("email"))
+        if req.f("confirm").strip().lower() != email:
+            return self.back(sess, req, "err", "Konfirmasi tidak cocok. Akun tidak dihapus.", to="/account?email=" + quote(email))
+        self.store.delete_account(email)
+        self.log(sess, req, "hapus_akun", email)
+        return self.back(sess, req, "ok", "Akun %s dihapus. Data surel di disk perlu dibersihkan manual." % email, to="/accounts")
+
+    # ---- alias -----------------------------------------------------
+    @route("GET", "/aliases", "super")
+    def aliases(self, req, sess, ctx):
+        return Response(200, views.aliases_page(ctx, self.store.list_aliases(), self.cfg.domain))
+
+    @route("POST", "/aliases/add", "super")
+    def alias_add(self, req, sess, ctx):
+        local = req.f("local").strip().lower()
+        if not validators.valid_local(local):
+            return self.back(sess, req, "err", "Nama alias tidak valid.", to="/aliases")
+        src = "%s@%s" % (local, self.cfg.domain)
+        targets = [t.strip() for t in req.f("targets").split(",") if t.strip()]
+        self.store.add_alias(src, targets)
+        self.log(sess, req, "tambah_alias", src)
+        return self.back(sess, req, "ok", "Alias %s ditambahkan." % src, to="/aliases")
+
+    @route("POST", "/aliases/delete", "super")
+    def alias_delete(self, req, sess, ctx):
+        src = req.f("source").strip().lower()
+        if not validators.valid_email(src, self.cfg.domain):
+            return self.back(sess, req, "err", "Alias tidak valid.", to="/aliases")
+        self.store.delete_alias(src)
+        self.log(sess, req, "hapus_alias", src)
+        return self.back(sess, req, "ok", "Alias %s dihapus." % src, to="/aliases")
+
+    # ---- audit dan admin ------------------------------------------
+    @route("GET", "/audit", "super")
+    def audit_view(self, req, sess, ctx):
+        return Response(200, views.audit_page(ctx, self.audit.tail(200)))
+
+    @route("GET", "/admins", "super")
+    def admins_get(self, req, sess, ctx):
+        return Response(200, views.admins_page(ctx, self.admins.list()))
+
+    @route("GET", "/admins/new", "super")
+    def admins_new_get(self, req, sess, ctx):
+        return Response(200, views.admin_new_page(ctx))
+
+    @route("POST", "/admins/new", "super")
+    def admins_new(self, req, sess, ctx):
+        name = req.f("name").strip().lower()
+        try:
+            pw, show = self.pick_password(req, name)
+            self.admins.create(name, pw, req.f("role"))
+            token = self.admins.create_enroll_token(name, self.cfg.enroll_ttl)
+        except (StoreError, ValueError) as ex:
+            self.log(sess, req, "tambah_admin", name[:32], "gagal")
+            return self.back(sess, req, "err", str(ex), to="/admins/new")
+        self.log(sess, req, "tambah_admin", "%s (%s)" % (name, req.f("role")))
+        self.log(sess, req, "buat_token_2fa", name)
+        if show:
+            sess.flash.append(("ok", "Kata sandi awal admin %s:" % name, pw))
+        return self.back(sess, req, "ok", "Admin %s dibuat. Token pendaftaran 2FA (berlaku %d jam, sekali pakai) diberikan ke admin bersama kata sandi:"
+                         % (name, self.cfg.enroll_ttl // 3600), token, "/admins")
+
+    @route("POST", "/admins/enroll-token", "super")
+    def admins_enroll_token(self, req, sess, ctx):
+        name = req.f("name").strip().lower()
+        try:
+            token = self.admins.create_enroll_token(name, self.cfg.enroll_ttl)
+        except ValueError as ex:
+            return self.back(sess, req, "err", str(ex), to="/admins")
+        self.log(sess, req, "buat_token_2fa", name)
+        return self.back(sess, req, "ok", "Token pendaftaran 2FA %s (berlaku %d jam, sekali pakai):" % (name, self.cfg.enroll_ttl // 3600),
+                         token, "/admins")
+
+    @route("POST", "/admins/reset-totp", "super")
+    def admins_reset(self, req, sess, ctx):
+        name = req.f("name").strip().lower()
+        try:
+            self.admins.reset_totp(name)
+            token = self.admins.create_enroll_token(name, self.cfg.enroll_ttl)
+        except ValueError as ex:
+            return self.back(sess, req, "err", str(ex), to="/admins")
+        self.sessions.destroy_user(name)
+        self.log(sess, req, "reset_2fa", name)
+        return self.back(sess, req, "ok", "2FA %s direset. Token pendaftaran baru (berlaku %d jam, sekali pakai):" % (name, self.cfg.enroll_ttl // 3600),
+                         token, "/admins")
+
+    @route("GET", "/password", "any")
+    def mypassword_get(self, req, sess, ctx):
+        return Response(200, views.mypassword_page(ctx))
+
+    @route("POST", "/password", "any")
+    def mypassword_post(self, req, sess, ctx):
+        if req.f("new") != req.f("new2"):
+            return self.back(sess, req, "err", "Pengulangan kata sandi tidak sama.", to="/password")
+        try:
+            self.admins.change_password(sess.user, req.f("old"), req.f("new"))
+        except ValueError as ex:
+            self.log(sess, req, "ganti_password_admin", sess.user, "gagal")
+            return self.back(sess, req, "err", str(ex), to="/password")
+        self.log(sess, req, "ganti_password_admin", sess.user)
+        self.sessions.destroy_user(sess.user)
+        return redirect("/login", [("Set-Cookie", self.cookie_header("", clear=True))])
+
+
+def make_handler(app: App):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "AdminPanel"
+        sys_version = ""
+        protocol_version = "HTTP/1.1"
+        timeout = 15  # klien yang macet tidak boleh menahan thread selamanya
+
+        def log_message(self, fmt, *args):  # tanpa query string dan tanpa isi permintaan
+            sys.stderr.write("%s %s %s\n" % (self.client_address[0], self.command, urlsplit(self.path).path))
+
+        def _send(self, resp):
+            self.send_response(resp.status)
+            self.send_header("Content-Type", resp.ctype)
+            self.send_header("Content-Length", str(len(resp.body)))
+            for k, v in SEC_HEADERS:
+                self.send_header(k, v)
+            if resp.dynamic:
+                self.send_header("Cache-Control", "no-store")
+            for k, v in resp.headers:
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(resp.body)
+
+        def _run(self):
+            parts = urlsplit(self.path)
+            cookies = {}
+            for item in self.headers.get("Cookie", "").split(";"):
+                k, _, v = item.strip().partition("=")
+                if k:
+                    cookies[k] = v
+            form = {}
+            if self.command == "POST":
+                try:
+                    n = int(self.headers.get("Content-Length", "0"))
+                except ValueError:
+                    n = -1
+                if n < 0 or n > app.cfg.max_body:
+                    self.close_connection = True
+                    return self._send(Response(413, "Permintaan terlalu besar.", "text/plain; charset=utf-8"))
+                if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/x-www-form-urlencoded":
+                    return self._send(Response(415, "Tipe konten tidak didukung.", "text/plain; charset=utf-8"))
+                raw = self.rfile.read(n).decode("utf-8", errors="replace")
+                form = parse_qs(raw, keep_blank_values=True, max_num_fields=130)
+            req = Request(self.command, parts.path, parse_qs(parts.query, keep_blank_values=True, max_num_fields=30),
+                          form, self.headers, cookies, app.client_ip(self.client_address[0], self.headers))
+            try:
+                resp = app.handle(req)
+            except Exception as ex:  # jangan bocorkan detail ke klien
+                sys.stderr.write("galat internal: %s\n" % type(ex).__name__)
+                resp = Response(500, "Terjadi galat internal.", "text/plain; charset=utf-8")
+            self._send(resp)
+
+        do_GET = do_POST = _run
+
+        def _other(self):
+            self._send(Response(405, "Metode tidak diizinkan.", "text/plain; charset=utf-8"))
+        do_PUT = do_DELETE = do_PATCH = do_OPTIONS = do_HEAD = _other
+
+    return Handler
+
+
+def serve(cfg: Config):
+    app = App(cfg)
+    srv = ThreadingHTTPServer((cfg.bind, cfg.port), make_handler(app))
+    srv.daemon_threads = True
+    threading.Thread(target=app.maintenance_loop, daemon=True, name="audit-prune").start()
+    return srv

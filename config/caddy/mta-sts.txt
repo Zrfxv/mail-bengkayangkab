@@ -1,0 +1,4 @@
+version: STSv1
+mode: testing
+mx: mail.bengkayangkab.go.id
+max_age: 86400

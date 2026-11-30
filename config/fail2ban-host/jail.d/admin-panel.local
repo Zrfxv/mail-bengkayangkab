@@ -1,0 +1,22 @@
+# Jail fail2ban OPSIONAL di HOST untuk panel admin. Salin ke /etc/fail2ban/jail.d/ dan ubah logpath
+# ke lokasi data/admin/audit.log yang sebenarnya. Panel sudah punya penguncian sendiri (5 gagal, lalu
+# 30 detik berlipat dua sampai 15 menit, per nama dan per IP); jail ini menambah blokir di firewall.
+#
+# Kontainer Caddy dan panel memakai jaringan bridge Docker, jadi lalu lintas ke port 80/443 melewati
+# rantai DOCKER-USER, bukan INPUT. Aksi bawaan harus memakai chain itu.
+[admin-panel]
+enabled  = true
+filter   = admin-panel
+logpath  = /srv/mail-bengkayangkab/data/admin/audit.log
+backend  = auto
+maxretry = 8
+findtime = 10m
+bantime  = 1h
+bantime.increment = true
+bantime.factor    = 2
+bantime.maxtime   = 1w
+port     = http,https
+chain    = DOCKER-USER
+action   = iptables-multiport[name=admin-panel, port="http,https", protocol=tcp, chain=DOCKER-USER]
+# Jangan blokir IP kantor sendiri: isi dengan IP atau rentang yang tepercaya
+ignoreip = 127.0.0.1/8 ::1

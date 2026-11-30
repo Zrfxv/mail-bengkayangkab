@@ -2,11 +2,20 @@
 # Menyalin sertifikat hasil Caddy ke data/certs agar dipakai docker-mailserver.
 # Jalankan lewat cron mingguan (lihat docs/DNS-DAN-KEAMANAN.md).
 set -euo pipefail
+umask 077
 # shellcheck source=scripts/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 load_env
 base="$ROOT_DIR/data/caddy/caddy/certificates"
-crt=$(find "$base" -type f -name "${MAIL_HOSTNAME}.crt" 2>/dev/null | head -1 || true)
+# Utamakan sertifikat ACME (Let's Encrypt); sertifikat "local" hanya untuk mode internal
+crt=$(find "$base" -type f -path "*/acme-*/*" -name "${MAIL_HOSTNAME}.crt" 2>/dev/null | sort | head -1 || true)
+if [[ -z "$crt" ]]; then
+  if [[ "${CADDY_TLS:-internal}" != "internal" ]]; then
+    echo "Sertifikat Let's Encrypt untuk ${MAIL_HOSTNAME} belum ada (CADDY_TLS bukan internal); sertifikat self-signed tidak disalin." >&2
+    exit 1
+  fi
+  crt=$(find "$base" -type f -name "${MAIL_HOSTNAME}.crt" 2>/dev/null | sort | head -1 || true)
+fi
 [[ -n "$crt" ]] || { echo "Sertifikat untuk ${MAIL_HOSTNAME} belum ada." >&2; exit 1; }
 key="${crt%.crt}.key"
 mkdir -p "$ROOT_DIR/data/certs"

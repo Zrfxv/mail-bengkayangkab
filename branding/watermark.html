@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<title></title>
+<!--
+  Pengganti skins/elastic/watermark.html (dipasang read-only oleh docker-compose.yml).
+  Halaman ini tampil di panel pratinjau saat tidak ada pesan yang dipilih. Panel pratinjau adalah
+  dokumen terpisah (iframe), jadi custom.css tidak berlaku di sini dan gayanya ditulis sendiri.
+  Alamat gambar relatif terhadap /skins/elastic/watermark.html.
+-->
+<style type="text/css">
+html, body { height: 100%; margin: 0; overflow: hidden; }
+body { background: #ffffff; }
+.mark {
+  position: absolute; top: 50%; left: 50%;
+  width: 28%; max-width: 260px; min-width: 110px; height: auto;
+  transform: translate(-50%, -50%);
+  opacity: .14;
+  filter: grayscale(.25) drop-shadow(0 8px 10px rgba(15, 40, 28, .55));
+  user-select: none; -webkit-user-drag: none; pointer-events: none;
+}
+html.dark-mode body { background: #1a231f; }
+html.dark-mode .mark {
+  opacity: .2;
+  filter: grayscale(.1) brightness(.95) drop-shadow(0 0 14px rgba(95, 207, 151, .55));
+}
+</style>
+<script>
+  try {
+    if (document.cookie.indexOf('colorMode=dark') > -1
+      || (document.cookie.indexOf('colorMode=light') === -1 && window.matchMedia('(prefers-color-scheme: dark)').matches)
+    ) {
+      document.documentElement.className += ' dark-mode';
+    }
+  } catch (e) { }
+</script>
+</head>
+<body>
+<img class="mark" src="../../plugins/branding_assets/Lambang_Kabupaten_Bengkayang_200.png" alt="" aria-hidden="true">
+</body>
+</html>
