@@ -76,6 +76,8 @@ Perintah ini dapat menanyakan apakah data kotak surel ikut dihapus. Data yang su
 
 Di panel, kartu "Data pegawai" pada halaman Kelola akun (dan bagian opsional saat menambah akun) menyimpan nama, NIP, tanggal lahir, jenis (PNS, PPPK, Non-ASN), kategori jabatan, BUP manual, dan akhir kontrak. Daftar akun mendapat lencana status (Pensiun tanggal, Sudah pensiun, Kontrak berakhir, Data belum diisi, Tidak aktif), pencarian berdasarkan nama pegawai (dan NIP untuk superadmin), filter tab, dan urutan menurut tanggal pensiun. Halaman **Pensiun** merangkum semuanya dan menyediakan impor CSV. Helpdesk tidak melihat NIP dan tanggal lahir utuh. Akun pensiun hanya ditandai, tidak ditangguhkan otomatis. Rincian, sumber BUP, dan hal yang belum terverifikasi: [PENSIUN-DAN-ARSIP.md](PENSIUN-DAN-ARSIP.md).
 
+**Mencari di Pensiun dan Arsip (1.1.2).** Halaman **Pensiun** dan **Arsip & pembersihan** punya kolom cari seperti halaman Akun. Kueri bertahan saat pindah tab dan halaman, dan tombol **Reset** menghapusnya. Helpdesk tidak bisa mencari lewat NIP. Rincian: [PENSIUN-DAN-ARSIP.md](PENSIUN-DAN-ARSIP.md#mencari-112).
+
 ## 4. Melihat akun dan kuota
 
 ```bash

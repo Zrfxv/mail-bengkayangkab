@@ -2,6 +2,15 @@
 
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/) dan penomoran versi mengikuti [Semantic Versioning](https://semver.org/lang/id/).
 
+## [1.1.2] - 2026-12-03
+
+Pencarian di halaman Pensiun dan Arsip & pembersihan. Pembaruan: `docker compose up -d --build admin` saja. Caddyfile, mailserver, dan mount tidak berubah (filter log `q` yang sudah ada mencakup halaman baru).
+
+### Ditambahkan
+
+- **Pensiun**: kolom cari (parameter `q`, maksimal 64 karakter, tanpa membedakan huruf besar kecil) untuk email, nama pegawai, kategori jabatan, dan NIP (NIP hanya dicocokkan untuk superadmin, helpdesk tidak bisa menebak NIP lewat pencarian). Kueri terbawa saat pindah tab dan halaman, jumlah per tab mengikuti kueri, ada tautan Reset dan pesan "Tidak ada hasil untuk ...". Daftar tetap 50 baris per halaman dengan urutan tanggal pensiun.
+- **Arsip & pembersihan**: satu kolom cari untuk tabel pembersihan (email, label status) dan daftar arsip (nama berkas, email, tanggal), ditambah pilihan status pekerjaan (semua, menunggu, mengarsipkan, gagal, dibatalkan, dipulihkan, dibersihkan) dan halaman bernomor (25 baris) terpisah untuk pekerjaan dan arsip.
+
 ## [1.1.1] - 2026-12-02
 
 Tombol **Pulihkan akun**. Pembaruan: `docker compose up -d --build admin` saja. Mailserver dan mount tidak berubah.
