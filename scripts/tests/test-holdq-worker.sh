@@ -105,6 +105,19 @@ for i in $(seq 100 170); do req "$(id "$i")" "refresh"; done
 for _ in 1 2 3 4; do run; done
 [[ ! -s "$tmp/calls" ]] || fail "refresh tidak boleh memanggil apa pun"
 [[ $(grep -c '' "$tmp/q/out/hold-results.tsv") -le 50 ]] || fail "hold-results.tsv harus dipangkas 50 baris"
+# autoclear: hanya alamat valid, ditulis ke autosuspend-clear.tsv, tanpa memanggil postsuper
+: > "$tmp/calls"
+req "$(id 200)" "autoclear Budi@bengkayangkab.go.id"
+req "$(id 201)" "autoclear bad;id"
+req "$(id 202)" "autoclear"
+req "$(id 203)" "autoclear a@b.id extra"
+run
+clr="$tmp/q/out/autosuspend-clear.tsv"
+[[ $(grep -c '' "$clr") == 1 ]] || fail "autoclear harus menulis tepat satu baris: $(cat "$clr")"
+grep -qE $'^[0-9]+\tbudi@bengkayangkab.go.id$' "$clr" || fail "format autosuspend-clear.tsv salah: $(cat "$clr")"
+[[ ! -s "$tmp/calls" ]] || fail "autoclear tidak boleh memanggil postsuper/postqueue"
+grep -q $'\t'"$(id 201)"$'\tgagal\t' "$tmp/q/out/hold-results.tsv" || fail "autoclear tidak valid harus dicatat gagal"
+[[ $(stat -c %a "$clr") == 644 ]] || fail "autosuspend-clear.tsv harus 644"
 # FIFO yang menggantikan berkas permintaan tidak boleh menggantung pekerja
 if command -v timeout >/dev/null; then
   rm -f "$tmp/q/req/"*; : > "$tmp/calls"

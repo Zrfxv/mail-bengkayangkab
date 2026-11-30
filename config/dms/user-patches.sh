@@ -74,4 +74,18 @@ if [[ -f "$HOLD_SRC" ]]; then
     echo "user-patches: gagal memasang pemroses antrean tahan" >&2
   fi
 fi
+
+# Penangguhan otomatis akun yang mengirim tidak wajar (docs/AKUN-SPAM.md). Loop ini hanya MENDETEKSI dan menulis
+# kejadian ke /var/holdq/out; panel admin yang menerapkannya ke postfix-send-access.cf (penulis tunggal, lihat autosuspend.sh).
+AS_SRC=/tmp/docker-mailserver/autosuspend.sh
+AS_DST=/usr/local/bin/autosuspend
+if [[ -f "$AS_SRC" && "${AUTO_SUSPEND_ENABLED:-1}" != "0" ]]; then
+  if install -m 0755 -o root -g root "$AS_SRC" "$AS_DST" && mkdir -p /var/holdq/out; then
+    setsid bash -c 'while sleep 60; do timeout 50 /usr/local/bin/autosuspend || echo "autosuspend gagal $(date)" >&2; done' \
+      </dev/null >/dev/null 2>&1 &
+    echo "user-patches: deteksi pengiriman tidak wajar tiap 60 detik (batas ${AUTO_SUSPEND_PER_HOUR:-100}/jam, ${AUTO_SUSPEND_PER_DAY:-500}/hari, aksi ${AUTO_SUSPEND_ACTION:-hold})"
+  else
+    echo "user-patches: gagal memasang deteksi pengiriman tidak wajar" >&2
+  fi
+fi
 exit 0

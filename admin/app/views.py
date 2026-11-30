@@ -198,7 +198,9 @@ def accounts_page(ctx, d):
         badges = []
         if a["disabled"]:
             badges.append('<span class="tag off">Login diblokir</span>')
-        if a.get("send") == "hold":
+        if a.get("auto") and a.get("send") != "allow":
+            badges.append('<span class="tag off" title="%s">Ditangguhkan otomatis</span>' % e(_auto_reason(a["auto"])))
+        elif a.get("send") == "hold":
             badges.append('<span class="tag warn">Kirim ditahan</span>')
         elif a.get("send") == "suspend":
             badges.append('<span class="tag off">Kirim ditangguhkan</span>')
@@ -310,6 +312,40 @@ RESTRICTIONS = (
 _STATE_TEXT = {"allow": "Diizinkan", "suspend": "Ditangguhkan", "hold": "Ditahan"}
 
 
+def _auto_reason(r):
+    why = {"jam": "melebihi batas per jam", "hari": "melebihi batas per 24 jam", "pesan": "terlalu banyak penerima dalam satu surel"}.get(r.get("reason"), "pengiriman tidak wajar")
+    return "%s (%d penerima per jam, %d per 24 jam), tindakan %s" % (
+        why, r.get("hour", 0), r.get("day", 0), "tahan" if r.get("action") == "hold" else "tangguhkan")
+
+
+def _autosuspend_card(ctx, a, em):
+    """Rekaman penangguhan otomatis (alasan, waktu, tombol Pulihkan) dan batas yang berlaku."""
+    cfg = a.get("auto_cfg") or {}
+    out = ""
+    r = a.get("auto")
+    if r and a.get("send") != "allow":
+        when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(r.get("ts", 0)))
+        btn = ""
+        if ctx["role"] == "superadmin":
+            btn = ('<form method="post" action="/account/autosuspend/restore" class="inline" data-confirm="Pulihkan pengiriman akun ini? '
+                   'Hitungan batas dimulai dari nol.">%s<input type="hidden" name="email" value="%s">'
+                   '<button class="btn small" type="submit">Pulihkan</button></form>') % (csrf_field(ctx), em)
+        out += ('<section class="card" aria-labelledby="h-auto"><h2 id="h-auto"><span class="tag off">Ditangguhkan otomatis</span></h2>'
+                '<p>Alasan: %s.</p><p class="muted">Terdeteksi %s. Lihat surel tertahan di menu Antrean tahan sebelum memulihkan.</p>%s</section>') % (
+            e(_auto_reason(r)), e(when), btn)
+    if cfg.get("enabled"):
+        hb, age = a.get("auto_hb") or ("missing", None)
+        warn = ""
+        if hb != "ok":
+            warn = '<p class="flash err">Skrip deteksi di mailserver tidak terlihat aktif, penangguhan otomatis mungkin tidak berjalan. Lihat docs/AKUN-SPAM.md.</p>'
+        lim = lambda n, unit: ("%d %s" % (n, unit)) if n else "mati"
+        out += ('<p class="muted">Batas penangguhan otomatis: %s, %s, per surel %s. Tindakan: %s.%s</p>%s' % (
+            lim(cfg.get("hour", 0), "penerima/jam"), lim(cfg.get("day", 0), "penerima/24 jam"), lim(cfg.get("msg", 0), "penerima"),
+            "tahan" if cfg.get("action") == "hold" else "tangguhkan",
+            (" Dikecualikan: %s." % e(", ".join(cfg["exempt"]))) if cfg.get("exempt") else "", warn))
+    return out
+
+
 def _restrictions_card(ctx, a, em):
     cur = {"send": a.get("send", "allow"), "receive": a.get("receive", "allow"), "login": "suspend" if a["disabled"] else "allow"}
     if ctx["role"] != "superadmin":
@@ -332,7 +368,9 @@ def account_page(ctx, a):
     em = e(a["email"])
     sup = ctx["role"] == "superadmin"
     tags = ['<span class="tag %s">%s</span>' % (("off", "Login diblokir") if a["disabled"] else ("on", "Aktif"))]
-    if a.get("send") == "hold":
+    if a.get("auto") and a.get("send") != "allow":
+        tags.append('<span class="tag off" title="%s">Ditangguhkan otomatis</span>' % e(_auto_reason(a["auto"])))
+    elif a.get("send") == "hold":
         tags.append('<span class="tag warn">Kirim ditahan</span>')
     elif a.get("send") == "suspend":
         tags.append('<span class="tag off">Kirim ditangguhkan</span>')
@@ -381,6 +419,7 @@ def account_page(ctx, a):
     else:
         out_store += '<p class="muted">Kuota dialokasikan: %s. Hanya superadmin yang dapat mengubahnya.</p>' % e(fmt_quota(a["quota"]))
     out += out_store + "</section>"
+    out += _autosuspend_card(ctx, a, em)
     out += _restrictions_card(ctx, a, em)
     if sup:
         out += ('<form method="post" action="/account/delete" class="card danger-zone" data-confirm="Hapus akun ini secara permanen?">%s'

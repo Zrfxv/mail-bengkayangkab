@@ -13,7 +13,7 @@ from .fsutil import atomic_write
 
 QID_RE = re.compile(r"[0-9A-Za-z]{8,24}", re.ASCII)
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}", re.ASCII)
-ACTIONS = ("refresh", "release", "delete", "release-sender", "delete-sender")
+ACTIONS = ("refresh", "release", "delete", "release-sender", "delete-sender", "autoclear")
 MAX_PENDING = 50
 STALE_SECONDS = 180
 

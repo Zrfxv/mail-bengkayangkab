@@ -75,6 +75,15 @@ services:
       # dan Dovecot tidak melaporkan kuota sama sekali, sehingga webmail tidak menampilkan indikator.
       POSTFIX_MAILBOX_SIZE_LIMIT: "${DEFAULT_QUOTA_MB:-50}000000"
       POSTMASTER_ADDRESS: ${ADMIN_EMAIL}
+      # Penangguhan otomatis akun yang mengirim tidak wajar (docs/AKUN-SPAM.md). Skrip deteksi membaca ini
+      # dan mengirim pemberitahuan ke ADMIN_EMAIL.
+      ADMIN_EMAIL: ${ADMIN_EMAIL}
+      AUTO_SUSPEND_ENABLED: ${AUTO_SUSPEND_ENABLED:-1}
+      AUTO_SUSPEND_PER_HOUR: ${AUTO_SUSPEND_PER_HOUR:-100}
+      AUTO_SUSPEND_PER_DAY: ${AUTO_SUSPEND_PER_DAY:-500}
+      AUTO_SUSPEND_MAX_RCPT_PER_MSG: ${AUTO_SUSPEND_MAX_RCPT_PER_MSG:-0}
+      AUTO_SUSPEND_ACTION: ${AUTO_SUSPEND_ACTION:-hold}
+      AUTO_SUSPEND_EXEMPT: ${AUTO_SUSPEND_EXEMPT:-}
       ONE_DIR: 1
       PERMIT_DOCKER: none
       SPOOF_PROTECTION: 1
@@ -193,6 +202,7 @@ services:
       - ./config/dms/quota-warning.sh:/dms/quota-warning.sh:ro
       - ./config/dms/usage-report.sh:/dms/usage-report.sh:ro
       - ./config/dms/holdq-worker.sh:/dms/holdq-worker.sh:ro
+      - ./config/dms/autosuspend.sh:/dms/autosuspend.sh:ro
       - ./config/dms/dovecot.cf:/dms/dovecot.cf:ro
       - ./config/dms/postfix-main.cf:/dms/postfix-main.cf:ro
       - ./config/dms/fail2ban-jail.cf:/dms/fail2ban-jail.cf:ro
@@ -212,6 +222,13 @@ services:
       ADMIN_MAIL_DIR: /var/mail
       ADMIN_USAGE_REPORT: /var/usage/usage-report.tsv
       ADMIN_HOLDQ_DIR: /holdq
+      # Penangguhan otomatis: panel menerapkan kejadian dari mailserver dan menampilkan batasnya
+      AUTO_SUSPEND_ENABLED: ${AUTO_SUSPEND_ENABLED:-1}
+      AUTO_SUSPEND_PER_HOUR: ${AUTO_SUSPEND_PER_HOUR:-100}
+      AUTO_SUSPEND_PER_DAY: ${AUTO_SUSPEND_PER_DAY:-500}
+      AUTO_SUSPEND_MAX_RCPT_PER_MSG: ${AUTO_SUSPEND_MAX_RCPT_PER_MSG:-0}
+      AUTO_SUSPEND_ACTION: ${AUTO_SUSPEND_ACTION:-hold}
+      AUTO_SUSPEND_EXEMPT: ${AUTO_SUSPEND_EXEMPT:-}
       ADMIN_WEBMAIL_URL: https://${MAIL_HOSTNAME}
       ADMIN_DATA_DIR: /data
       ADMIN_MAIL_LOG: /var/log/mail/mail.log
