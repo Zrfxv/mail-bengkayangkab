@@ -1,4 +1,4 @@
-# Pensiun, akun tidak aktif, arsip, dan pembersihan kotak surel (1.1.0)
+# Pensiun, akun tidak aktif, arsip, dan pembersihan kotak surel (1.1.0, tombol Pulihkan akun 1.1.1)
 
 Dokumen ini menjelaskan fitur baru versi 1.1.0 sesuai perilaku kodenya. Bagian yang belum terverifikasi atau belum pernah dijalankan ditandai jelas. Ringkasan apa yang belum diuji ada di [bagian 14](#14-yang-belum-diuji-dan-pertanyaan-terbuka).
 
@@ -256,7 +256,12 @@ Akun yang dihapus **sebelum** 1.1.0 meninggalkan data surel yatim di `data/mail-
 ## 10. Membatalkan dan memulihkan
 
 - **Membatalkan pembersihan**: halaman **Arsip & pembersihan**, tombol Batalkan pada baris yang menunggu. Berlaku untuk status menunggu, mengarsipkan, atau gagal. Data tetap di disk, dan akun tetap terhapus.
-- **Memulihkan akun**: buat ulang akun dengan alamat yang sama (panel atau CSV) selama datanya belum dibersihkan. Kotak surel lama terpasang kembali otomatis karena jalurnya sama, dan pekerja menandai pekerjaan `recreated` tanpa menghapus apa pun. Data pegawai (nama, NIP, dan lain-lain) **tidak** kembali, karena ikut dihapus bersama akun. Isi ulang atau impor ulang. Password dan kuota akun baru mengikuti yang Anda tetapkan saat membuat ulang.
+- **Memulihkan akun (1.1.1)**: tombol **Pulihkan akun** (hanya superadmin) muncul pada baris berstatus menunggu, mengarsipkan, gagal, atau dibatalkan. Formnya meminta kata sandi baru (tombol Buat kata sandi, Tampilkan, dan meter kekuatan, atau centang agar server membuatnya dan menampilkannya sekali) dan kuota yang sudah terisi dari akun sebelum dihapus. Panel lalu membuat ulang akun dengan alamat yang sama lewat jalur yang sama dengan **+ Tambah akun** (validasi, hash, kunci, tulis atomik), mengirim permintaan pembatalan pembersihan, mengembalikan data pegawai, kuota, dan pembatasan kirim, terima, serta login, lalu membuka halaman Kelola akun. Kotak surel lama terpasang kembali karena jalurnya sama. Kata sandi lama tidak pernah disimpan, jadi pemilik perlu diberi kata sandi baru.
+  - **Cuplikan.** Saat akun dihapus lewat panel (dan ada pekerjaan arsip atau pembersihan), panel menyimpan cuplikan kuota, pembatasan, dan data pegawai di `data/admin/deleted-accounts.json` (0600, termasuk NIP, sama sensitifnya dengan `employees.json`). Cuplikan dibuang otomatis begitu pekerjaan berstatus `purged` atau `recreated`, akunnya ada lagi, atau pekerjaannya sudah tidak ada di laporan lebih dari sehari. NIP tidak pernah masuk audit; audit hanya mencatat `pulihkan_akun` dengan kuota dan keterangan "data pegawai dipulihkan".
+  - **Akun yang dihapus di 1.1.0** tidak punya cuplikan. Tombolnya tetap bekerja, tetapi tanpa data pegawai (isi ulang lewat tombol Kelola) dan dengan kuota bawaan.
+  - **Ditolak** bila alamat sudah ada, bila pekerjaan berstatus `purged` (data sudah terhapus, pulihkan dari arsip atau backup), atau bila tidak ada pekerjaan di laporan.
+  - **Keamanan data.** Pekerja di mailserver memeriksa ulang daftar akun di bawah kunci tepat sebelum menghapus kotak surel. Akun yang dibuat ulang selalu menang walau permintaan pembatalan terlambat dibaca, dan pekerjaannya ditandai `recreated`. Panel tetap mengirim pembatalan lebih dulu agar status bersih.
+- **Cara manual** masih bisa: buat ulang akun dengan alamat yang sama lewat **+ Tambah akun** atau CSV. Data pegawai tidak ikut kembali dengan cara ini.
 - Setelah status `purged`, data hanya bisa dipulihkan dari arsip (bila dibuat) atau dari backup `scripts/backup.sh`.
 
 ## 11. Membuka dan mengambil arsip

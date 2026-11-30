@@ -826,6 +826,8 @@ def mailops_page(ctx, d):
             cancel = ('<form method="post" action="/mailops/cancel" data-confirm="Batalkan pembersihan %s? Data surel tetap di disk.">%s'
                       '<input type="hidden" name="email" value="%s"><button class="btn small danger" type="submit">Batalkan</button></form>') % (
                 e(j.email), csrf_field(ctx), e(j.email))
+        if j.state in ("waiting", "archiving", "failed", "cancelled"):
+            cancel += ('<a class="btn small" href="/mailops/restore?email=%s">Pulihkan akun</a>' % e(quote(j.email)))
         arch = ARCH_STATE.get(j.archive_state, j.archive_state) if j.archive else "Tanpa arsip"
         jrows.append('<tr><td data-label="Akun">%s</td><td data-label="Dihapus">%s</td><td data-label="Dibersihkan">%s</td>'
                      '<td data-label="Arsip">%s</td><td data-label="Status"><span class="tag %s">%s</span>%s</td><td class="act">%s</td></tr>' % (
@@ -847,3 +849,32 @@ def mailops_page(ctx, d):
     body = (note + '<div class="toolbar"><p class="muted grow">%s</p>%s</div>' % (e(mode), refresh)
             + '<h2>Pembersihan</h2>' + jobs + '<h2>Arsip</h2>' + archives + '<h2>Hasil permintaan terakhir</h2>' + results)
     return page("Arsip & pembersihan", body, ctx, "/mailops")
+
+
+def restore_page(ctx, d):
+    """Form pulihkan akun yang sudah dihapus: kata sandi baru dan kuota (diisi dari cuplikan)."""
+    em = e(d["email"])
+    val, opts = _quota_fields(d["quota"])
+    emp = d["emp"]
+    if d["has_snap"]:
+        info = ('Data pegawai (%s) ikut dipulihkan.' % e(emp.get("nama", "tanpa nama"))) if emp else "Akun ini tidak punya data pegawai."
+    else:
+        info = "Cuplikan data pegawai tidak ada (akun dihapus sebelum versi 1.1.1). Akun dipulihkan tanpa data pegawai, isi ulang lewat tombol Kelola."
+    body = ('<form method="post" action="/mailops/restore" class="card narrow wide" data-pwform autocomplete="off">%s'
+            '<input type="hidden" name="email" value="%s"><h2>Pulihkan %s</h2>'
+            '<p class="muted">Akun dibuat ulang dengan alamat yang sama, pembersihan data surel dibatalkan, dan surel lama muncul kembali. '
+            'Kata sandi lama tidak disimpan, jadi tentukan kata sandi baru dan sampaikan kepada pemilik. %s</p>'
+            '<label for="pw">Kata sandi baru</label>'
+            '<div class="pwrow"><input id="pw" name="password" type="password" maxlength="128" autocomplete="new-password" data-pw-input>'
+            '<button type="button" class="btn small ghost" data-pw-toggle aria-pressed="false">Tampilkan</button>'
+            '<button type="button" class="btn small ghost" data-pw-generate>Buat kata sandi</button>'
+            '<button type="button" class="btn small ghost" data-pw-copy hidden>Salin</button></div>'
+            '<div class="meter" data-pw-meter data-level="0"><span class="meter-bar"><i></i><i></i><i></i><i></i></span>'
+            '<span class="meter-text muted" aria-live="polite">Kekuatan: belum diisi</span></div>'
+            '<label class="check"><input type="checkbox" name="generate" value="1"> Atau biarkan server membuat kata sandi acak (tampil sekali setelah disimpan)</label>'
+            '<label for="qv">Kuota</label>'
+            '<div class="pwrow"><input id="qv" name="quota_mb" type="number" min="1" max="102400" value="%s" inputmode="numeric">'
+            '<select name="quota_unit" aria-label="Satuan kuota">%s</select></div>'
+            '<button class="btn" type="submit">Pulihkan akun</button> <a class="btn ghost" href="/mailops">Batal</a></form>') % (
+        csrf_field(ctx), em, em, info, e(val), opts)
+    return page("Pulihkan akun", body, ctx, "/mailops")
