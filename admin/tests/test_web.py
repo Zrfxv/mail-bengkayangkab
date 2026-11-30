@@ -34,7 +34,7 @@ class Client:
         h.update(headers or {})
         body = None
         if form is not None:
-            body = urlencode(form)
+            body = urlencode(form, doseq=True)
             h["Content-Type"] = "application/x-www-form-urlencoded"
         if raw is not None:
             body = raw
@@ -119,6 +119,110 @@ class WebTest(unittest.TestCase):
         os.utime(rep, None)
         for path in ("/", "/accounts"):
             self.assertNotIn("Laporan pemakaian", c.req("GET", path)[2])
+
+    # ---- UI ---------------------------------------------------------
+    def seed(self, c, names):
+        for n in names:
+            c.post("/accounts/new", local=n, quota_mb="100", generate="1")
+
+    def set_usage(self, local, used_bytes):
+        self.app.usage._cache.clear()
+        self.app.usage.user_bytes = lambda l, _o=self.app.usage.user_bytes: used_bytes.get(l)
+
+    def test_navbar_and_dropdown(self):
+        clients = {}
+        for name, pw, role in (("budi", SUPER_PW, "superadmin"), ("sari", HELP_PW, "helpdesk")):
+            c = clients[name] = self.login(name, pw)
+            body = c.req("GET", "/accounts")[2]
+            nav = re.search(r'<nav class="nav">(.*?)</nav>', body).group(1)
+            self.assertNotIn("Tambah akun", nav)
+            self.assertNotIn("Admin", nav)
+            self.assertNotIn("Kata sandi saya", nav)
+            self.assertIn("Ringkasan", nav)
+            menu = re.search(r'<div class="menu">(.*?)</div>', body, re.S).group(1)
+            self.assertIn("Kata sandi saya", menu)
+            self.assertIn("Keluar", menu)
+            self.assertEqual("Kelola admin" in menu, role == "superadmin")
+            self.assertIn("Alias", nav) if role == "superadmin" else self.assertNotIn("Alias", nav)
+        self.assertIn("+ Tambah akun", clients["budi"].req("GET", "/accounts")[2])
+        self.assertNotIn("+ Tambah akun", clients["sari"].req("GET", "/accounts")[2])
+
+    def test_shared_wrapper_logo_and_theme(self):
+        c = self.login("budi", SUPER_PW)
+        for path in ("/login", "/accounts", "/admins"):
+            body = (self.client() if path == "/login" else c).req("GET", path)[2]
+            self.assertEqual(len(re.findall(r'class="container( [a-z]+)?"', body)), 3, path)
+            self.assertIn('src="/static/theme.js"', body)
+            self.assertIn("data-theme-toggle", body)
+            self.assertIn('width="40" height="56"', body)
+            self.assertNotIn("<script>", body)
+        st, h, css = c.req("GET", "/static/style.css")
+        self.assertRegex(css, r"\.logo \{[^}]*height: 56px; width: auto; object-fit: contain")
+        st, h, js = c.req("GET", "/static/theme.js")
+        self.assertEqual(st, 200)
+        self.assertIn("localStorage", js)
+        csp = c.req("GET", "/login")[1]["content-security-policy"]
+        self.assertIn("script-src 'self'", csp)
+        self.assertNotIn("unsafe-inline", csp)
+
+    def test_accounts_filters_sort_pagination(self):
+        c = self.login("budi", SUPER_PW)
+        self.seed(c, ["ani", "budi", "citra", "dedi"])
+        c.post("/account/toggle", email="dedi@" + DOM, state="disable")
+        MB = 1048576
+        self.set_usage(None, {"ani": 50 * MB, "budi": 85 * MB, "citra": int(100.11 * MB), "dedi": 1})
+        def emails(path):
+            body = c.req("GET", path)[2].split("<tbody>")[1]
+            return re.findall(r'<summary>([^<]+)</summary>', body)
+        self.assertEqual(emails("/accounts"), ["%s@%s" % (n, DOM) for n in ("ani", "budi", "citra", "dedi")])
+        self.assertEqual(emails("/accounts?dir=desc")[0], "dedi@" + DOM)
+        self.assertEqual(emails("/accounts?filter=off"), ["dedi@" + DOM])
+        self.assertEqual(emails("/accounts?filter=near"), ["budi@" + DOM])
+        self.assertEqual(emails("/accounts?filter=full"), ["citra@" + DOM])
+        self.assertEqual(emails("/accounts?filter=bogus"), emails("/accounts"))
+        self.assertEqual(emails("/accounts?sort=usage&dir=desc")[0], "citra@" + DOM)
+        body = c.req("GET", "/accounts?filter=full")[2]
+        self.assertIn("100,11%", body)
+        self.assertIn('class="bar crit"', body)
+        self.assertIn("Kuota hampir penuh", body)
+        from app import web
+        old = web.PAGE_SIZE
+        web.PAGE_SIZE = 2
+        self.addCleanup(setattr, web, "PAGE_SIZE", old)
+        self.assertEqual(emails("/accounts?page=2"), ["citra@" + DOM, "dedi@" + DOM])
+        self.assertEqual(emails("/accounts?page=99"), ["citra@" + DOM, "dedi@" + DOM])
+        self.assertIn("Halaman 1 dari 2", c.req("GET", "/accounts?page=abc")[2])
+
+    def test_bulk_delete(self):
+        c = self.login("budi", SUPER_PW)
+        self.seed(c, ["ani", "budi", "citra"])
+        a, b = "ani@" + DOM, "budi@" + DOM
+        csrf = c.req("GET", "/accounts")[2] and c.csrf
+        st, _, _ = c.req("POST", "/accounts/bulk-delete", {"emails": [a], "confirm": "ya"})
+        self.assertEqual(st, 403)
+        st, _, body = c.req("POST", "/accounts/bulk-delete", {"csrf": csrf, "emails": [a, b]})
+        self.assertEqual(st, 200)
+        self.assertIn("Ya, hapus", body)
+        self.assertTrue(self.app.store.has_account(a))
+        st, _, _ = c.req("POST", "/accounts/bulk-delete", {"csrf": csrf, "emails": [a, b, "x@lain.com"], "confirm": "ya"})
+        self.assertEqual(st, 303)
+        self.assertFalse(self.app.store.has_account(a))
+        self.assertFalse(self.app.store.has_account(b))
+        self.assertTrue(self.app.store.has_account("citra@" + DOM))
+        log = open(os.path.join(self.cfg.data_dir, "audit.log")).read()
+        self.assertEqual(log.count('"hapus_akun"'), 2)
+        h = self.login("sari", HELP_PW)
+        self.assertNotIn("bulk-delete", h.req("GET", "/accounts")[2])
+        self.assertEqual(h.req("POST", "/accounts/bulk-delete", {"csrf": h.csrf, "emails": ["citra@" + DOM], "confirm": "ya"})[0], 403)
+        self.assertTrue(self.app.store.has_account("citra@" + DOM))
+
+    def test_admin_page_add_button(self):
+        c = self.login("budi", SUPER_PW)
+        body = c.req("GET", "/admins")[2]
+        self.assertIn("+ Tambah admin", body)
+        self.assertNotIn('action="/admins/new"', body)
+        self.assertIn('action="/admins/new"', c.req("GET", "/admins/new")[2])
+        self.assertEqual(self.login("sari", HELP_PW).req("GET", "/admins/new")[0], 403)
 
     # ---- tes -------------------------------------------------------
     def test_login_page_headers(self):
@@ -240,7 +344,7 @@ class WebTest(unittest.TestCase):
 
     def test_unauthenticated_redirect(self):
         c = self.client()
-        for p in ("/", "/accounts", "/aliases", "/audit", "/admins", "/accounts/new"):
+        for p in ("/", "/accounts", "/aliases", "/audit", "/admins", "/admins/new", "/accounts/new"):
             st, h, _ = c.req("GET", p)
             self.assertEqual((st, h["location"]), (303, "/login"), p)
 

@@ -26,7 +26,8 @@ SEC_HEADERS = [
     ("X-Frame-Options", "DENY"),
 ]
 PAGE_SIZE = 25
-STATIC_FILES = {"style.css", "app.js", "logo.png", "favicon.ico"}
+STATIC_FILES = {"style.css", "app.js", "theme.js", "logo.png", "favicon.ico"}
+FILTERS = ("all", "off", "near", "full")
 
 
 class Request:
@@ -308,7 +309,7 @@ class App:
             used = self.usage.user_bytes(local)
             q = quotas.get(email, self.cfg.default_quota_mb)
             out.append({"email": email, "disabled": disabled, "used": used, "quota": q,
-                        "pct": views.pct(used, q), "last": last.get(email)})
+                        "pct": views.pct(used, q), "pct_f": views.pct_exact(used, q), "last": last.get(email), "aliases": []})
         return out
 
     def usage_warning(self):
@@ -333,23 +334,77 @@ class App:
              "over": sorted(((r["email"], r["pct"]) for r in rows if r["pct"] is not None and r["pct"] >= 80), key=lambda x: -x[1])[:50]}
         return Response(200, views.dashboard(ctx, d))
 
+    @staticmethod
+    def row_state(r):
+        """'off', 'full', 'near' atau 'ok' (kuota penuh = pemakaian sudah 100% atau lebih)."""
+        if r["disabled"]:
+            return "off"
+        p = r["pct_f"]
+        if p is None:
+            return "ok"
+        return "full" if p >= 100 else "near" if p >= 80 else "ok"
+
     @route("GET", "/accounts", "any")
     def accounts(self, req, sess, ctx):
         ctx["warn"] = self.usage_warning()
         q = req.q("q").strip().lower()[:64]
+        flt = req.q("filter") if req.q("filter") in FILTERS else "all"
         sort = "usage" if req.q("sort") == "usage" else "email"
+        desc = req.q("dir") == "desc"
         rows = [r for r in self.rows() if q in r["email"]]
+        counts = {"all": len(rows)}
+        for r in rows:
+            r["state"] = self.row_state(r)
+        counts["off"] = sum(1 for r in rows if r["disabled"])
+        counts["near"] = sum(1 for r in rows if r["state"] == "near")
+        counts["full"] = sum(1 for r in rows if r["state"] == "full")
+        if flt == "off":
+            rows = [r for r in rows if r["disabled"]]
+        elif flt in ("near", "full"):
+            rows = [r for r in rows if r["state"] == flt]
         if sort == "usage":
-            rows.sort(key=lambda r: -(r["pct"] if r["pct"] is not None else -1))
+            rows.sort(key=lambda r: (r["pct_f"] is None, r["pct_f"] or 0), reverse=desc)
+        else:
+            rows.sort(key=lambda r: r["email"], reverse=desc)
         total = len(rows)
         pages = max(1, -(-total // PAGE_SIZE))
         try:
             page = min(max(1, int(req.q("page", "1"))), pages)
         except ValueError:
             page = 1
-        d = {"rows": rows[(page - 1) * PAGE_SIZE: page * PAGE_SIZE], "q": q, "sort": sort,
-             "total": total, "pages": pages, "page": page}
+        shown = rows[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]
+        amap = {}
+        for src, targets in self.store.list_aliases():
+            for t in targets:
+                amap.setdefault(t.lower(), []).append(src)
+        for r in shown:
+            r["aliases"] = amap.get(r["email"], [])
+        d = {"rows": shown, "q": q, "sort": sort, "dir": "desc" if desc else "asc", "filter": flt, "counts": counts,
+             "total": total, "pages": pages, "page": page, "size": PAGE_SIZE}
         return Response(200, views.accounts_page(ctx, d))
+
+    @route("POST", "/accounts/bulk-delete", "super")
+    def bulk_delete(self, req, sess, ctx):
+        emails = []
+        for raw in self.emails_from(req):
+            try:
+                em = self.need_account(raw)
+            except StoreError:
+                continue
+            if em not in emails:
+                emails.append(em)
+        if not emails:
+            return self.back(sess, req, "err", "Tidak ada akun yang dipilih.", to="/accounts")
+        if req.f("confirm") != "ya":
+            return Response(200, views.bulk_confirm_page(ctx, emails))
+        for em in emails:
+            self.store.delete_account(em)
+            self.log(sess, req, "hapus_akun", em)
+        return self.back(sess, req, "ok", "%d akun dihapus. Data surel di disk perlu dibersihkan manual." % len(emails), to="/accounts")
+
+    @staticmethod
+    def emails_from(req):
+        return (req.form.get("emails") or [])[:100]
 
     def need_account(self, email):
         email = (email or "").strip().lower()
@@ -485,6 +540,10 @@ class App:
     def admins_get(self, req, sess, ctx):
         return Response(200, views.admins_page(ctx, self.admins.list()))
 
+    @route("GET", "/admins/new", "super")
+    def admins_new_get(self, req, sess, ctx):
+        return Response(200, views.admin_new_page(ctx))
+
     @route("POST", "/admins/new", "super")
     def admins_new(self, req, sess, ctx):
         name = req.f("name").strip().lower()
@@ -493,7 +552,7 @@ class App:
             self.admins.create(name, pw, req.f("role"))
         except (StoreError, ValueError) as ex:
             self.log(sess, req, "tambah_admin", name[:32], "gagal")
-            return self.back(sess, req, "err", str(ex), to="/admins")
+            return self.back(sess, req, "err", str(ex), to="/admins/new")
         self.log(sess, req, "tambah_admin", "%s (%s)" % (name, req.f("role")))
         return self.back(sess, req, "ok", "Admin %s dibuat. Saat login pertama ia wajib mendaftarkan 2FA." % name,
                          pw if show else None, "/admins")
@@ -569,7 +628,7 @@ def make_handler(app: App):
                 if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/x-www-form-urlencoded":
                     return self._send(Response(415, "Tipe konten tidak didukung.", "text/plain; charset=utf-8"))
                 raw = self.rfile.read(n).decode("utf-8", errors="replace")
-                form = parse_qs(raw, keep_blank_values=True, max_num_fields=30)
+                form = parse_qs(raw, keep_blank_values=True, max_num_fields=130)
             req = Request(self.command, parts.path, parse_qs(parts.query, keep_blank_values=True, max_num_fields=30),
                           form, self.headers, cookies, app.client_ip(self.client_address[0], self.headers))
             try:
