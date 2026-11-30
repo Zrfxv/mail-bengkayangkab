@@ -1,0 +1,332 @@
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from app import auth, sha512crypt, validators  # noqa: E402
+from app.audit import AuditLog  # noqa: E402
+from app.dms_store import DmsStore, StoreError, LOCKED_HASH  # noqa: E402
+from app.usage import Usage, read_maildirsize  # noqa: E402
+from app.web import Lockout, Sessions  # noqa: E402
+
+try:
+    import crypt as _crypt
+except ImportError:  # Python 3.13+
+    _crypt = None
+
+DOM = "bengkayangkab.go.id"
+auth.SCRYPT_N = 2 ** 10  # cepat untuk tes; produksi 2**15
+
+
+class TmpCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.dms = os.path.join(self.tmp, "dms")
+        self.data = os.path.join(self.tmp, "data")
+        self.mail = os.path.join(self.tmp, "mail")
+        for d in (self.dms, self.data, self.mail):
+            os.makedirs(d)
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+
+class Sha512CryptTest(unittest.TestCase):
+    def test_drepper_vectors(self):
+        self.assertEqual(sha512crypt.sha512_crypt("Hello world!", "saltstring"),
+                         "$6$saltstring$svn8UoSVapNtMuq1ukKS4tPQd8iKwSMHWjl/O817G3uBnIFNjnQJuesI68u4OTLiBFdcbYEdFCoEOfaS35inz1")
+        self.assertEqual(sha512crypt.sha512_crypt("Hello world!", "saltstringsaltstring", 10000),
+                         "$6$rounds=10000$saltstringsaltst$OW1/O6BYHV6BcXZu8QVeXbDWra3Oeqh0sbHbbMCVNSnCM/UrjmM0Dp8vOuZeHBy/YTBmSK6H9qs/y3RnOaw5v.")
+
+    @unittest.skipIf(_crypt is None, "modul crypt tidak ada")
+    def test_against_stdlib_crypt(self):
+        import warnings
+        warnings.simplefilter("ignore")
+        for pw in ("a", "Kata-Sandi-Panjang_123!", "äöü", "x" * 100):
+            for salt in ("abc", "S4ltS4ltS4ltS4lt"):
+                self.assertEqual(sha512crypt.sha512_crypt(pw, salt), _crypt.crypt(pw, "$6$%s$" % salt))
+
+    def test_openssl_equivalence_if_available(self):
+        import shutil as sh
+        if not sh.which("openssl"):
+            self.skipTest("openssl tidak ada")
+        import subprocess
+        out = subprocess.run(["openssl", "passwd", "-6", "-salt", "abcdefgh", "-stdin"], input=b"Rahasia-123!",
+                             capture_output=True, check=True).stdout.decode().strip()
+        self.assertEqual(sha512crypt.sha512_crypt("Rahasia-123!", "abcdefgh"), out)
+
+    def test_hash_format(self):
+        h = sha512crypt.hash_password("Contoh-Sandi-12")
+        self.assertTrue(h.startswith("{SHA512-CRYPT}$6$"))
+        self.assertNotEqual(h, sha512crypt.hash_password("Contoh-Sandi-12"))
+
+
+class ValidatorTest(unittest.TestCase):
+    def test_emails(self):
+        ok = ["budi@" + DOM, "a@" + DOM, "budi.s-1_x@" + DOM]
+        bad = ["budi@lain.com", "Budi@" + DOM, ".budi@" + DOM, "budi.@" + DOM, "a..b@" + DOM, "a@b.c\nroot|x",
+               "a@" + DOM + "\n", "a b@" + DOM, "a;rm@" + DOM, "a|b@" + DOM, "a$(id)@" + DOM, "`id`@" + DOM,
+               "аdmin@" + DOM, "a@@" + DOM, "@" + DOM, "x" * 70 + "@" + DOM, "a:b@" + DOM]
+        for e in ok:
+            self.assertTrue(validators.valid_email(e, DOM), e)
+        for e in bad:
+            self.assertFalse(validators.valid_email(e, DOM), repr(e))
+
+    def test_local_and_targets(self):
+        self.assertFalse(validators.valid_local("a@b"))
+        self.assertFalse(validators.valid_local("a\n"))
+        self.assertTrue(validators.valid_target("x.y+z@gmail.com"))
+        self.assertFalse(validators.valid_target("x y@gmail.com"))
+        self.assertFalse(validators.valid_target("x@gmail.com,evil@x.io"))
+
+
+class StoreTest(TmpCase):
+    def store(self):
+        return DmsStore(self.dms, self.data, DOM, 1024)
+
+    def test_roundtrip_preserves_unknown_lines(self):
+        p = os.path.join(self.dms, "postfix-accounts.cf")
+        with open(p, "w") as f:
+            f.write("# komentar\nlama@%s|{SHA512-CRYPT}$6$x$y\nbaris-aneh\n" % DOM)
+        s = self.store()
+        s.add_account("baru@" + DOM, "{SHA512-CRYPT}$6$a$b", 500)
+        txt = open(p).read()
+        self.assertIn("# komentar\n", txt)
+        self.assertIn("baris-aneh\n", txt)
+        self.assertIn("baru@%s|{SHA512-CRYPT}$6$a$b\n" % DOM, txt)
+        self.assertEqual(oct(os.stat(p).st_mode & 0o777), "0o644")
+        self.assertEqual(open(os.path.join(self.dms, "dovecot-quotas.cf")).read(), "baru@%s:500M\n" % DOM)
+        self.assertEqual([a for a, _ in s.list_accounts()], ["baru@" + DOM, "lama@" + DOM])
+        self.assertEqual([f for f in os.listdir(self.dms) if f.startswith(".tmp-")], [])
+
+    def test_duplicate_and_domain(self):
+        s = self.store()
+        s.add_account("a@" + DOM, "{SHA512-CRYPT}h", 100)
+        with self.assertRaises(StoreError):
+            s.add_account("a@" + DOM, "{SHA512-CRYPT}h", 100)
+        with self.assertRaises(StoreError):
+            s.add_account("a@lain.com", "{SHA512-CRYPT}h", 100)
+        with self.assertRaises(StoreError):
+            s.add_account("a@b.c\nroot|x", "{SHA512-CRYPT}h", 100)
+
+    def test_quota_format_and_parse(self):
+        s = self.store()
+        s.add_account("a@" + DOM, "{SHA512-CRYPT}h", 100)
+        s.set_quota("a@" + DOM, 2048)
+        self.assertEqual(open(s.quotas_path).read(), "a@%s:2048M\n" % DOM)
+        self.assertEqual(s.quota_mb("a@" + DOM), 2048)
+        self.assertEqual(s.quota_mb("none@" + DOM), 1024)
+        with open(s.quotas_path, "w") as f:
+            f.write("a@%s:2G\nb@%s:512M\n" % (DOM, DOM))
+        self.assertEqual(s.quotas(), {"a@" + DOM: 2048, "b@" + DOM: 512})
+
+    def test_disable_enable_and_password(self):
+        s = self.store()
+        s.add_account("a@" + DOM, "{SHA512-CRYPT}orig", 100)
+        s.set_disabled("a@" + DOM, True)
+        self.assertIn(LOCKED_HASH, open(s.accounts_path).read())
+        self.assertEqual(oct(os.stat(s.disabled_path).st_mode & 0o777), "0o600")
+        s.set_password("a@" + DOM, "{SHA512-CRYPT}baru")
+        self.assertIn(LOCKED_HASH, open(s.accounts_path).read())
+        s.set_disabled("a@" + DOM, False)
+        self.assertEqual(open(s.accounts_path).read(), "a@%s|{SHA512-CRYPT}baru\n" % DOM)
+
+    def test_delete_cleans_aliases_quota(self):
+        s = self.store()
+        s.add_account("a@" + DOM, "{SHA512-CRYPT}h", 100)
+        s.add_account("b@" + DOM, "{SHA512-CRYPT}h", 100)
+        s.add_alias("info@" + DOM, ["a@" + DOM, "b@" + DOM])
+        s.add_alias("solo@" + DOM, ["a@" + DOM])
+        s.delete_account("a@" + DOM)
+        self.assertEqual(s.list_aliases(), [("info@" + DOM, ["b@" + DOM])])
+        self.assertNotIn("a@", open(s.quotas_path).read())
+        self.assertEqual([a for a, _ in s.list_accounts()], ["b@" + DOM])
+
+    def test_alias_validation(self):
+        s = self.store()
+        with self.assertRaises(StoreError):
+            s.add_alias("x@" + DOM, ["bad target"])
+        s.add_alias("x@" + DOM, ["y@gmail.com"])
+        with self.assertRaises(StoreError):
+            s.add_alias("x@" + DOM, ["y@gmail.com"])
+        s.delete_alias("x@" + DOM)
+        with self.assertRaises(StoreError):
+            s.delete_alias("x@" + DOM)
+
+    def test_concurrent_writes(self):
+        s = self.store()
+        errors = []
+
+        def work(i):
+            try:
+                for j in range(5):
+                    s.add_account("u%d-%d@%s" % (i, j, DOM), "{SHA512-CRYPT}h", 100)
+            except Exception as ex:  # pragma: no cover
+                errors.append(ex)
+        ts = [threading.Thread(target=work, args=(i,)) for i in range(8)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(errors, [])
+        self.assertEqual(len(s.list_accounts()), 40)
+        self.assertEqual(len(s.quotas()), 40)
+        # dua instans (meniru dua proses) memakai kunci berkas yang sama
+        s2 = self.store()
+        s2.add_account("z@" + DOM, "{SHA512-CRYPT}h", 100)
+        self.assertEqual(len(self.store().list_accounts()), 41)
+
+
+class PasswordPolicyTest(unittest.TestCase):
+    def test_policy(self):
+        self.assertIsNotNone(auth.check_password("Pendek1!"))
+        self.assertIsNotNone(auth.check_password("hanyahurufkecilpanjang"))
+        self.assertIsNotNone(auth.check_password("Budisantoso-123", "budisantoso@x"))
+        self.assertIsNotNone(auth.check_password("Password123456!"))
+        self.assertIsNone(auth.check_password("Kuda-Biru-Lari-77"))
+
+    def test_generated_passes(self):
+        for _ in range(20):
+            pw = auth.generate_password()
+            self.assertEqual(len(pw), 16)
+            self.assertIsNone(auth.check_password(pw))
+
+
+class TotpTest(unittest.TestCase):
+    SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"  # "12345678901234567890"
+
+    def test_rfc6238_vectors(self):
+        for t, code in ((59, "94287082"), (1111111109, "07081804"), (1111111111, "14050471"),
+                        (1234567890, "89005924"), (2000000000, "69279037"), (20000000000, "65353130")):
+            self.assertEqual(auth.totp_now(self.SECRET, t, 8), code)
+
+    def test_window_and_replay(self):
+        t = 1000000
+        code = auth.totp_now(self.SECRET, t)
+        step = auth.verify_totp(self.SECRET, code, 0, t)
+        self.assertEqual(step, t // 30)
+        self.assertIsNone(auth.verify_totp(self.SECRET, code, step, t))      # ulang ditolak
+        self.assertEqual(auth.verify_totp(self.SECRET, code, 0, t + 30), t // 30)  # +-1 langkah
+        self.assertIsNone(auth.verify_totp(self.SECRET, code, 0, t + 90))
+        self.assertIsNone(auth.verify_totp(self.SECRET, "abcdef", 0, t))
+
+
+class AdminStoreTest(TmpCase):
+    def test_login_flow(self):
+        a = auth.AdminStore(self.data)
+        a.create("budi", "Kuda-Biru-Lari-77", "superadmin")
+        self.assertEqual(oct(os.stat(a.path).st_mode & 0o777), "0o600")
+        self.assertIsNone(a.authenticate("budi", "salah", ""))
+        self.assertIsNone(a.authenticate("tidakada", "Kuda-Biru-Lari-77", ""))
+        self.assertEqual(a.authenticate("budi", "Kuda-Biru-Lari-77", ""), ("enroll", "superadmin"))
+        secret = a.get("budi")["totp"]
+        self.assertFalse(a.confirm_enroll("budi", "000000"))
+        code = auth.totp_now(secret)
+        self.assertTrue(a.confirm_enroll("budi", code))
+        self.assertIsNone(a.authenticate("budi", "Kuda-Biru-Lari-77", code))   # replay
+        self.assertIsNone(a.authenticate("budi", "Kuda-Biru-Lari-77", ""))
+        a.reset_totp("budi")
+        self.assertEqual(a.authenticate("budi", "Kuda-Biru-Lari-77", ""), ("enroll", "superadmin"))
+
+    def test_create_rejects_weak_and_bad(self):
+        a = auth.AdminStore(self.data)
+        with self.assertRaises(ValueError):
+            a.create("budi", "lemah")
+        with self.assertRaises(ValueError):
+            a.create("Bu di", "Kuda-Biru-Lari-77")
+        with self.assertRaises(ValueError):
+            a.create("budi", "Kuda-Biru-Lari-77", "root")
+
+    def test_change_password(self):
+        a = auth.AdminStore(self.data)
+        a.create("budi", "Kuda-Biru-Lari-77")
+        with self.assertRaises(ValueError):
+            a.change_password("budi", "salah", "Kuda-Biru-Lari-88")
+        a.change_password("budi", "Kuda-Biru-Lari-77", "Kuda-Biru-Lari-88")
+        self.assertIsNotNone(a.authenticate("budi", "Kuda-Biru-Lari-88", ""))
+
+    def test_scrypt_params_stored(self):
+        h = auth.hash_admin_password("Kuda-Biru-Lari-77")
+        self.assertTrue(h.startswith("scrypt$"))
+        self.assertTrue(auth.verify_admin_password("Kuda-Biru-Lari-77", h))
+        self.assertFalse(auth.verify_admin_password("lain", h))
+        self.assertFalse(auth.verify_admin_password("x", "rusak"))
+
+
+class LockoutSessionTest(unittest.TestCase):
+    def test_lockout(self):
+        now = [0.0]
+        lk = Lockout(lambda: now[0])
+        for _ in range(4):
+            lk.fail("k")
+        self.assertEqual(lk.remaining("k"), 0)
+        lk.fail("k")
+        self.assertEqual(lk.remaining("k"), 30)
+        now[0] = 31
+        self.assertEqual(lk.remaining("k"), 0)
+        lk.fail("k")
+        self.assertEqual(lk.remaining("k"), 60)   # eksponensial
+        lk.success("k")
+        self.assertEqual(lk.remaining("k"), 0)
+
+    def test_session_expiry(self):
+        now = [0.0]
+        s = Sessions(900, 28800, lambda: now[0])
+        a = s.create("u", "helpdesk")
+        now[0] = 800
+        self.assertIsNotNone(s.get(a.sid))      # menyegarkan idle
+        now[0] = 1600
+        self.assertIsNotNone(s.get(a.sid))
+        now[0] = 1600 + 901
+        self.assertIsNone(s.get(a.sid))
+        b = s.create("u", "helpdesk")
+        for i in range(1, 40):                  # aktif terus, tetap kedaluwarsa absolut
+            now[0] += 800
+            if s.get(b.sid) is None:
+                break
+        self.assertIsNone(s.get(b.sid))
+        c = s.create("u2", "helpdesk")
+        s.destroy_user("u2")
+        self.assertIsNone(s.get(c.sid))
+
+
+class UsageTest(TmpCase):
+    def test_maildirsize(self):
+        d = os.path.join(self.mail, DOM, "budi")
+        os.makedirs(d)
+        with open(os.path.join(d, "maildirsize"), "w") as f:
+            f.write("1073741824S\n1000 3\n2000 2\n-500 -1\n")
+        self.assertEqual(read_maildirsize(os.path.join(d, "maildirsize")), 2500)
+        u = Usage(self.mail, DOM)
+        self.assertEqual(u.user_bytes("budi"), 2500)
+
+    def test_fallback_walk_and_missing(self):
+        d = os.path.join(self.mail, DOM, "ani", "cur")
+        os.makedirs(d)
+        with open(os.path.join(d, "m1"), "wb") as f:
+            f.write(b"x" * 1234)
+        u = Usage(self.mail, DOM)
+        self.assertEqual(u.user_bytes("ani"), 1234)
+        self.assertEqual(u.user_bytes("belum"), 0)
+
+    def test_disk(self):
+        total, used, free = Usage(self.mail, DOM).disk()
+        self.assertGreater(total, 0)
+        self.assertLessEqual(used, total)
+        self.assertLessEqual(free, total)
+        self.assertIsNone(Usage(os.path.join(self.mail, "nope"), DOM).disk())
+
+
+class AuditTest(TmpCase):
+    def test_append_and_perm(self):
+        a = AuditLog(self.data)
+        a.log("budi", "superadmin", "1.2.3.4", "login", "", "ok")
+        a.log("budi", "superadmin", "1.2.3.4", "reset_password", "x@" + DOM)
+        self.assertEqual(oct(os.stat(a.path).st_mode & 0o777), "0o600")
+        t = a.tail()
+        self.assertEqual([x["action"] for x in t], ["reset_password", "login"])
+
+
+if __name__ == "__main__":
+    unittest.main()
