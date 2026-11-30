@@ -7,8 +7,10 @@ import mimetypes
 import os
 import secrets
 import sys
+import tempfile
 import threading
 import time
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
@@ -141,8 +143,12 @@ class Lockout:
             try:
                 with open(path, encoding="utf-8") as f:
                     raw = json.load(f)
-                self._d = {k: tuple(v) for k, v in raw.items() if isinstance(v, list) and len(v) == 3}
-            except (OSError, ValueError, TypeError):
+                self._d = {k: tuple(v) for k, v in raw.items() if isinstance(k, str) and isinstance(v, list) and len(v) == 3
+                           and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in v)}
+            except (OSError, ValueError, TypeError, AttributeError) as ex:
+                if not isinstance(ex, FileNotFoundError):
+                    sys.stderr.write("PERINGATAN: %s tidak dapat dibaca (%s), hitungan kegagalan login dimulai dari nol\n"
+                                     % (os.path.basename(path), type(ex).__name__))
                 self._d = {}
 
     def _k(self, key):
@@ -154,8 +160,8 @@ class Lockout:
         try:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
             atomic_write(self.path, json.dumps({k: list(v) for k, v in self._d.items()}), 0o600)
-        except OSError:
-            pass
+        except OSError as ex:
+            sys.stderr.write("PERINGATAN: gagal menyimpan %s (%s)\n" % (os.path.basename(self.path), type(ex).__name__))
 
     def remaining(self, key):
         with self._lock:
@@ -211,7 +217,7 @@ class App:
     def __init__(self, cfg: Config):
         self.cfg = cfg
         self.store = DmsStore(cfg.dms_dir, cfg.data_dir, cfg.domain, cfg.default_quota_mb)
-        self.admins = auth.AdminStore(cfg.data_dir, cfg.domain)
+        self.admins = auth.AdminStore(cfg.data_dir, cfg.domain, cfg.enroll_ttl)
         self.audit = AuditLog(cfg.data_dir, cfg.audit_retention_days)
         self._prune_audit()
         self.usage = Usage(cfg.mail_dir, cfg.domain, background=True, report=cfg.usage_report)
@@ -322,6 +328,10 @@ class App:
             if self.admins.generation(sess.user) != sess.gen:   # 2FA direset atau admin dihapus
                 self.sessions.destroy(sess.sid)
                 return redirect("/login", [("Set-Cookie", self.cookie_header("", clear=True))])
+            if sess.enroll and not self.admins.enroll_pending(sess.user):   # pendaftaran 2FA kedaluwarsa
+                self.audit.log(sess.user, sess.role, req.ip, "enroll_2fa_kedaluwarsa", "", "ditolak")
+                self.sessions.destroy(sess.sid)
+                return redirect("/login", [("Set-Cookie", self.cookie_header("", clear=True))])
             if sess.enroll and name not in ("enroll_get", "enroll_post", "logout"):
                 return redirect("/enroll")
             if access == "super" and sess.role != "superadmin":
@@ -373,7 +383,7 @@ class App:
         old_trust = req.cookies.get(self.trust_cookie, "")
         ver = self.admins.trust_version(username)
         trusted = bool(ver) and self.trust.valid(old_trust, username, ver[0], ver[1])
-        res = self.admins.authenticate(username, password, req.f("code"), req.f("token"), trusted=trusted)
+        res = self.admins.authenticate(username, password, req.f("code"), trusted=trusted)
         if res is None:
             wait = max(self.lock_user.fail(ku), self.lock_ip.fail(ki))
             self.log_failed_login(req, username)
@@ -389,6 +399,8 @@ class App:
         self.audit.log(username, role, req.ip, "login", "", {"ok": "ok", "enroll": "perlu_2fa", "recovery": "kode_pemulihan",
                                                                           "trusted": "perangkat_tepercaya"}[state])
         extra = []
+        if state == "enroll":
+            self.audit.log(username, role, req.ip, "enroll_2fa_mulai", "kata sandi benar, 2FA belum ada")
         if state == "trusted":
             self.audit.log(username, role, req.ip, "trust_dipakai", self.trust.id_of(old_trust))
         elif state in ("ok", "recovery") and req.f("trust") == "1" and self.trust.enabled:
@@ -434,12 +446,21 @@ class App:
     def enroll_post(self, req, sess, ctx):
         if not sess.enroll:
             return redirect("/")
+        ke = "e:" + sess.user    # terpisah dari kunci login agar tidak ikut direset oleh login yang berhasil
+        if self.lock_user.remaining(ke) > 0 or self.lock_ip.remaining("i:" + req.ip) > 0:
+            return self.back(sess, req, "err", "Terlalu banyak percobaan. Coba lagi beberapa saat lagi.", to="/enroll")
         codes = self.admins.confirm_enroll(sess.user, req.f("code"))
         if codes:
             sess.enroll = False
-            self.log(sess, req, "enroll_2fa")
+            self.lock_user.success(ke)
+            self.log(sess, req, "enroll_2fa_selesai")
             return Response(200, views.recovery_page(ctx, codes, first=True))
-        self.log(sess, req, "enroll_2fa", "", "gagal")
+        wait = max(self.lock_user.fail(ke), self.lock_ip.fail("i:" + req.ip))
+        self.log(sess, req, "enroll_2fa_selesai", "", "gagal")
+        if wait:
+            self.audit.log(sess.user, sess.role, req.ip, "lockout_mulai", "enroll %ds" % wait, "terkunci")
+            self.sessions.destroy(sess.sid)
+            return redirect("/login", [("Set-Cookie", self.cookie_header("", clear=True))])
         return self.back(sess, req, "err", "Kode salah.", to="/enroll")
 
     # ---- ganti 2FA sendiri ----------------------------------------
@@ -766,27 +787,14 @@ class App:
         try:
             pw, show = self.pick_password(req, name)
             self.admins.create(name, pw, req.f("role"))
-            token = self.admins.create_enroll_token(name, self.cfg.enroll_ttl)
         except (StoreError, ValueError) as ex:
             self.log(sess, req, "tambah_admin", name[:32], "gagal")
             return self.back(sess, req, "err", str(ex), to="/admins/new")
         self.log(sess, req, "tambah_admin", "%s (%s)" % (name, req.f("role")))
-        self.log(sess, req, "buat_token_2fa", name)
         if show:
             sess.flash.append(("ok", "Kata sandi awal admin %s:" % name, pw))
-        return self.back(sess, req, "ok", "Admin %s dibuat. Token pendaftaran 2FA (berlaku %d jam, sekali pakai) diberikan ke admin bersama kata sandi:"
-                         % (name, self.cfg.enroll_ttl // 3600), token, "/admins")
-
-    @route("POST", "/admins/enroll-token", "super")
-    def admins_enroll_token(self, req, sess, ctx):
-        name = req.f("name").strip().lower()
-        try:
-            token = self.admins.create_enroll_token(name, self.cfg.enroll_ttl)
-        except ValueError as ex:
-            return self.back(sess, req, "err", str(ex), to="/admins")
-        self.log(sess, req, "buat_token_2fa", name)
-        return self.back(sess, req, "ok", "Token pendaftaran 2FA %s (berlaku %d jam, sekali pakai):" % (name, self.cfg.enroll_ttl // 3600),
-                         token, "/admins")
+        return self.back(sess, req, "ok", "Admin %s dibuat. Serahkan kata sandi awal lewat jalur aman. Saat pertama masuk, admin mengosongkan kolom 2FA lalu mendaftarkan 2FA sendiri. Segera suruh admin masuk, karena siapa pun yang tahu kata sandi awal sebelum itu dapat mendaftarkan 2FA lebih dulu." % name,
+                         None, "/admins")
 
     @route("POST", "/admins/reset-totp", "super")
     def admins_reset(self, req, sess, ctx):
@@ -795,14 +803,13 @@ class App:
             return self.back(sess, req, "err", "Untuk 2FA Anda sendiri pakai menu Ganti 2FA saya.", to="/admins")
         try:
             self.admins.reset_totp(name)
-            token = self.admins.create_enroll_token(name, self.cfg.enroll_ttl)
         except ValueError as ex:
             return self.back(sess, req, "err", str(ex), to="/admins")
         self.sessions.destroy_user(name)
         self.log(sess, req, "reset_2fa", name)
         self.revoke_trust(sess.user, sess.role, req.ip, name, "reset 2FA")
-        return self.back(sess, req, "ok", "2FA %s direset. Token pendaftaran baru (berlaku %d jam, sekali pakai):" % (name, self.cfg.enroll_ttl // 3600),
-                         token, "/admins")
+        return self.back(sess, req, "ok", "2FA %s direset. Admin itu mendaftar ulang 2FA saat masuk berikutnya (kolom 2FA dikosongkan, cukup kata sandi). Tidak ada token yang perlu diserahkan." % name,
+                         None, "/admins")
 
     # ---- perangkat tepercaya --------------------------------------
     @route("GET", "/devices", "any")
@@ -898,8 +905,10 @@ def make_handler(app: App):
                           form, self.headers, cookies, app.client_ip(self.client_address[0], self.headers))
             try:
                 resp = app.handle(req)
-            except Exception as ex:  # jangan bocorkan detail ke klien
-                sys.stderr.write("galat internal: %s\n" % type(ex).__name__)
+            except Exception as ex:  # jangan bocorkan detail ke klien, tetapi catat jejak lengkap ke stderr
+                sys.stderr.write("galat internal pada %s %s: %s\n%s" % (
+                    req.method, req.path, type(ex).__name__, traceback.format_exc()))
+                sys.stderr.flush()
                 resp = Response(500, "Terjadi galat internal.", "text/plain; charset=utf-8")
             self._send(resp)
 
@@ -912,7 +921,44 @@ def make_handler(app: App):
     return Handler
 
 
+def check_data_dir(cfg):
+    """Daftar masalah izin pada direktori data (teks Indonesia tanpa rahasia). Kosong bila semuanya baik."""
+    d = cfg.data_dir
+    uid, gid = os.geteuid(), os.getegid()
+    fix = "Perbaiki di host: sudo chown -R %d:%d data/admin (atau scripts/setup.sh), lalu docker compose restart admin." % (uid, gid)
+    try:
+        os.makedirs(d, exist_ok=True)
+    except OSError as ex:
+        return ["Direktori data %s tidak dapat dibuat (%s). Panel berjalan sebagai UID %d. %s" % (d, ex.strerror or type(ex).__name__, uid, fix)]
+    probs = []
+    if not os.path.isdir(d) or not os.access(d, os.R_OK | os.W_OK | os.X_OK):
+        probs.append("Direktori data %s tidak dapat dibaca atau ditulis oleh UID %d GID %d." % (d, uid, gid))
+    else:
+        try:
+            fd, tmp = tempfile.mkstemp(dir=d, prefix=".cek-")
+            os.close(fd)
+            os.unlink(tmp)
+        except OSError as ex:
+            probs.append("Tidak dapat membuat berkas di %s (%s)." % (d, ex.strerror or type(ex).__name__))
+    for name in ("admins.json", "trusted-devices.json", "lockout-user.json", "lockout-ip.json", "audit.log"):
+        path = os.path.join(d, name)
+        if os.path.exists(path) and not os.access(path, os.R_OK | os.W_OK):
+            try:
+                owner = "UID %d GID %d" % (os.stat(path).st_uid, os.stat(path).st_gid)
+            except OSError:
+                owner = "tidak diketahui"
+            probs.append("Berkas %s tidak dapat dibaca atau ditulis oleh UID %d (pemilik berkas: %s)." % (name, uid, owner))
+    if probs:
+        probs.append(fix)
+    return probs
+
+
 def serve(cfg: Config):
+    probs = check_data_dir(cfg)
+    if probs:
+        sys.stderr.write("GALAT: panel admin tidak dapat memakai direktori data.\n" + "".join("  - %s\n" % p for p in probs))
+        sys.stderr.flush()
+        raise SystemExit(1)
     app = App(cfg)
     srv = ThreadingHTTPServer((cfg.bind, cfg.port), make_handler(app))
     srv.daemon_threads = True

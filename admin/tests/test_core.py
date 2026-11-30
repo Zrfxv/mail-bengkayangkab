@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import sys
@@ -225,9 +226,7 @@ class AdminStoreTest(TmpCase):
         self.assertEqual(oct(os.stat(a.path).st_mode & 0o777), "0o600")
         self.assertIsNone(a.authenticate("budi", "salah", ""))
         self.assertIsNone(a.authenticate("tidakada", "Kuda-Biru-Lari-77", ""))
-        self.assertIsNone(a.authenticate("budi", "Kuda-Biru-Lari-77", ""))   # tanpa token tidak ada pendaftaran
-        token = a.create_enroll_token("budi")
-        self.assertEqual(a.authenticate("budi", "Kuda-Biru-Lari-77", "", token), ("enroll", "superadmin"))
+        self.assertEqual(a.authenticate("budi", "Kuda-Biru-Lari-77", ""), ("enroll", "superadmin"))
         secret = a.get("budi")["totp"]
         self.assertFalse(a.confirm_enroll("budi", "000000"))
         code = auth.totp_now(secret)
@@ -235,7 +234,7 @@ class AdminStoreTest(TmpCase):
         self.assertIsNone(a.authenticate("budi", "Kuda-Biru-Lari-77", code))   # replay
         self.assertIsNone(a.authenticate("budi", "Kuda-Biru-Lari-77", ""))
         a.reset_totp("budi")
-        self.assertIsNone(a.authenticate("budi", "Kuda-Biru-Lari-77", ""))
+        self.assertEqual(a.authenticate("budi", "Kuda-Biru-Lari-77", ""), ("enroll", "superadmin"))   # tanpa token
 
     def test_create_rejects_weak_and_bad(self):
         a = auth.AdminStore(self.data)
@@ -456,42 +455,97 @@ class EnrollTokenTest(TmpCase):
         a.create("budi", self.PW, "superadmin")
         return a
 
-    def test_password_alone_never_reveals_secret(self):
+    def test_wrong_password_never_starts_enrol(self):
         a = self.store()
         before = a.get("budi")["totp"]
-        self.assertIsNone(a.authenticate("budi", self.PW, ""))
-        self.assertIsNone(a.authenticate("budi", self.PW, "", "SALAH-SALAH-SALAH-SALAH-SALAH"))
+        self.assertIsNone(a.authenticate("budi", "salah-salah-1A!", ""))
+        self.assertIsNone(a.authenticate("tidakada", self.PW, ""))
         self.assertEqual(a.get("budi")["totp"], before)
+        self.assertFalse(a.enroll_pending("budi"))
 
-    def test_token_single_use_hashed_and_expires(self):
-        a = self.store()
-        t = a.create_enroll_token("budi")
-        self.assertNotIn(t, rd(a.path))                       # hanya hash yang disimpan
-        self.assertNotIn(t.replace("-", ""), rd(a.path))
-        self.assertIsNone(a.authenticate("budi", "salah-salah-1A!", "", t))   # kata sandi salah
-        self.assertEqual(a.authenticate("budi", self.PW, "", t.lower().replace("-", " ")), ("enroll", "superadmin"))
-        self.assertIsNone(a.authenticate("budi", self.PW, "", t))     # sudah terpakai
-        t2 = a.create_enroll_token("budi", ttl=-5)
-        self.assertIsNone(a.authenticate("budi", self.PW, "", t2))    # kedaluwarsa
-        with self.assertRaises(ValueError):
-            a.create_enroll_token("tidakada")
-
-    def test_secret_rotates_when_token_used(self):
-        a = self.store()
+    def test_enrol_start_rotates_secret_and_expires(self):
+        a = auth.AdminStore(self.data, enroll_ttl=900)
+        a.create("budi", self.PW, "superadmin")
         old = a.get("budi")["totp"]
-        a.authenticate("budi", self.PW, "", a.create_enroll_token("budi"))
+        self.assertEqual(a.authenticate("budi", self.PW, ""), ("enroll", "superadmin"))
         self.assertNotEqual(a.get("budi")["totp"], old)
+        self.assertTrue(a.enroll_pending("budi"))
+        d = a._load()
+        d["budi"]["enroll_exp"] = int(time.time()) - 1       # kedaluwarsa
+        a._save(d)
+        self.assertFalse(a.enroll_pending("budi"))
+        self.assertIsNone(a.confirm_enroll("budi", auth.totp_now(a.get("budi")["totp"])))
+        self.assertEqual(a.authenticate("budi", self.PW, ""), ("enroll", "superadmin"))   # login ulang memulai lagi
+        self.assertTrue(a.confirm_enroll("budi", auth.totp_now(a.get("budi")["totp"])))
+        self.assertNotIn("enroll_exp", a.get("budi"))
 
-    def test_no_token_for_enrolled(self):
+    def test_no_enrol_restart_for_enrolled(self):
+        a, _ = self.enrolled()
+        self.assertIsNone(a.start_enroll("budi"))
+        self.assertIsNone(a.authenticate("budi", self.PW, ""))      # kode kosong tidak cukup
+
+    def test_old_enroll_token_record_migrates(self):
         a = self.store()
-        a.authenticate("budi", self.PW, "", a.create_enroll_token("budi"))
-        a.confirm_enroll("budi", auth.totp_now(a.get("budi")["totp"]))
-        with self.assertRaises(ValueError):
-            a.create_enroll_token("budi")
+        d = a._load()
+        d["budi"]["enroll_token"] = {"hash": "x" * 64, "exp": int(time.time()) + 100}
+        a._save(d)
+        self.assertNotIn("enroll_token", a.get("budi"))
+        self.assertEqual(a.authenticate("budi", self.PW, ""), ("enroll", "superadmin"))
+        self.assertNotIn("enroll_token", rd(a.path))
+
+    def test_reset_totp_needs_no_token(self):
+        a, _ = self.enrolled()
+        a.reset_totp("budi")
+        self.assertEqual(a.authenticate("budi", self.PW, ""), ("enroll", "superadmin"))
+        self.assertFalse(hasattr(a, "create_enroll_token"))
+
+    def test_corrupt_and_odd_admins_json(self):
+        a = self.store()
+        with open(a.path, "w") as f:
+            f.write("{bukan json")
+        self.assertEqual(a.list(), [])
+        self.assertIsNone(a.authenticate("budi", self.PW, ""))
+        self.assertTrue([n for n in os.listdir(self.data) if n.startswith("admins.json.rusak-")])
+        for raw in ("[1,2]", "null", '"x"'):
+            with open(a.path, "w") as f:
+                f.write(raw)
+            self.assertEqual(a.list(), [])
+
+    def test_old_format_records_are_normalized(self):
+        a = auth.AdminStore(self.data)
+        pw = auth.hash_admin_password(self.PW)
+        with open(a.path, "w") as f:
+            json.dump({"lama": {"pw": pw}, "rusak": "bukan dict", "tanpapw": {"role": "superadmin"},
+                       "aneh": {"pw": pw, "role": "dewa", "enrolled": True, "recovery": "x", "last_step": "1"}}, f)
+        self.assertEqual(a.list(), [("aneh", "helpdesk", True), ("lama", "helpdesk", False)])
+        self.assertIsNone(a.authenticate("aneh", self.PW, "123456"))   # terdaftar tanpa TOTP: tidak turun ke pendaftaran
+        a.create("baru", "Zx9-quartz-meadow-47")                      # menyimpan ulang berkas
+        self.assertTrue([n for n in os.listdir(self.data) if n.startswith("admins.json.rusak-")])
+        self.assertEqual(a.authenticate("lama", self.PW, ""), ("enroll", "helpdesk"))
+
+    def test_enroll_secret_reused_while_window_open(self):
+        a = self.store()
+        a.authenticate("budi", self.PW, "")
+        s1 = a.get("budi")["totp"]
+        self.assertEqual(a.authenticate("budi", self.PW, ""), ("enroll", a.get("budi")["role"]))
+        self.assertEqual(a.get("budi")["totp"], s1)
+        d = json.load(open(a.path)); d["budi"]["enroll_exp"] = int(time.time()) - 1
+        json.dump(d, open(a.path, "w"))
+        a.authenticate("budi", self.PW, "")
+        self.assertNotEqual(a.get("budi")["totp"], s1)
+
+    def test_unreadable_admins_json_raises_instead_of_empty(self):
+        if os.geteuid() == 0:
+            self.skipTest("root membaca semua berkas")
+        a = self.store()
+        os.chmod(a.path, 0)
+        self.addCleanup(os.chmod, a.path, 0o600)
+        with self.assertRaises(PermissionError):
+            a.list()
 
     def enrolled(self):
         a = self.store()
-        a.authenticate("budi", self.PW, "", a.create_enroll_token("budi"))
+        a.authenticate("budi", self.PW, "")
         codes = a.confirm_enroll("budi", auth.totp_now(a.get("budi")["totp"]))
         return a, codes
 
@@ -639,7 +693,7 @@ class AuditPruneTest(TmpCase):
     def test_session_env(self):
         c = Config.from_env({})
         self.assertEqual((c.idle_timeout, c.absolute_timeout), (20 * 60, 8 * 3600))
-        c = Config.from_env({"ADMIN_SESSION_IDLE_MIN": "5", "ADMIN_SESSION_MAX_HOURS": "2", "ADMIN_ENROLL_TOKEN_HOURS": "1"})
+        c = Config.from_env({"ADMIN_SESSION_IDLE_MIN": "5", "ADMIN_SESSION_MAX_HOURS": "2", "ADMIN_ENROLL_MINUTES": "60"})
         self.assertEqual((c.idle_timeout, c.absolute_timeout, c.enroll_ttl), (300, 7200, 3600))
         self.assertEqual(Config.from_env({"ADMIN_SESSION_IDLE_MIN": "0"}).idle_timeout, 1200)
 

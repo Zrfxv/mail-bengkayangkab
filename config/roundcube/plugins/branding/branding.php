@@ -19,9 +19,9 @@ class branding extends rcube_plugin
      */
     public function login_form($args)
     {
-        $head = '<h2 class="gm-login-title">Email Resmi Pemerintah Kabupaten Bengkayang</h2>'
+        $head = '<h2 class="gm-login-title">Email Resmi Pemerintah <span class="gm-nowrap">Kabupaten&nbsp;Bengkayang</span></h2>'
             . '<p class="gm-login-sub">Masuk dengan alamat email dan kata sandi instansi Anda.</p>';
-        $note = '<p class="gm-login-note">Lupa password? Silakan hubungi Diskominfo Kabupaten Bengkayang.</p>';
+        $note = '<p class="gm-login-note">Lupa password? Silakan hubungi Diskominfo <span class="gm-nowrap">Kabupaten&nbsp;Bengkayang</span>.</p>';
         $args['content'] = $head . $args['content'] . $note;
         return $args;
     }

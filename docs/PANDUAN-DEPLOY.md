@@ -288,13 +288,16 @@ Skrip repo dijalankan dengan `sudo`, karena `setup.sh` memakai `chown` dan membu
 ### 6.1 Clone
 
 ```bash
-# [CT] sebagai adminmail
-sudo mkdir -p /opt/mail && sudo chown adminmail:adminmail /opt/mail
-git clone <URL_REPO> /opt/mail
+# [CT] sebagai root (sudo -i), atau awali tiap perintah dengan sudo
+sudo mkdir -p /opt/mail
+sudo git config --global --add safe.directory /opt/mail    # sekali saja
+sudo git clone <URL_REPO> /opt/mail
 cd /opt/mail
-git checkout main      # atau cabang yang dipakai: git branch -a
+sudo git checkout main      # atau cabang yang dipakai: git branch -a
 ls
 ```
+
+Biarkan `/opt/mail` dimiliki root. **Jangan** menjalankan `chown -R adminmail:adminmail /opt/mail` (atau `chown -R` lain pada folder ini): folder `data/` memakai pemilik berbeda per layanan (panel 10001, Roundcube 33, surel 5000, sisanya root), sehingga `chown -R` merusak izinnya dan Caddy atau panel mulai menolak dengan `permission denied`. Jalankan `git` dan semua skrip repo dengan `sudo` (git sebagai root, perintah `git config --global --add safe.directory /opt/mail` cukup sekali agar git tidak menolak folder). Bila terlanjur, pulihkan dengan `sudo scripts/fix-permissions.sh` (lihat bagian 15).
 
 Ganti `<URL_REPO>` dengan alamat repositori. Semua perintah berikutnya dijalankan dari `/opt/mail` (path ini juga dipakai contoh cron di [DNS-DAN-KEAMANAN.md](DNS-DAN-KEAMANAN.md) dan [PINDAH-SERVER.md](PINDAH-SERVER.md)). Logo sudah ada di `branding/` dan tidak perlu disalin.
 
@@ -699,6 +702,9 @@ Pilih salah satu, cron atau timer, bukan keduanya. Salin backup ke luar server s
 | Memori habis (`Killed`, kontainer restart, `OOMKilled`) | ClamAV dan mailserver butuh RAM | `free -h`, `sudo docker stats --no-stream`, `sudo docker inspect -f '{{.State.OOMKilled}}' mailserver`. Pastikan RAM 4096 dan swap 2048. Bila masih kurang, `ENABLE_CLAMAV=0` dan `MEM_MAILSERVER=1024m` di `.env`, lalu `sudo docker compose up -d`. |
 | Disk penuh | Log, image, backup | `df -h`, `sudo docker system df`, `sudo docker image prune`. Periksa juga `lvs` di Proxmox (bagian 1.1). |
 | Panel admin: kolom Terpakai `?` dan Pemakaian "tidak diketahui" pada semua akun, ada banner "Laporan pemakaian ... belum ada" | Laporan `data/usage/usage-report.tsv` tidak pernah ditulis. Penyebab di versi lama: skrip laporan hanya dipasang oleh `user-patches.sh`, yang dijalankan DMS hanya saat kontainer mailserver DIBUAT. `git pull` lalu `docker compose up -d` tidak membuat ulang mailserver (definisinya tidak berubah), jadi skrip tidak pernah jalan. Selain itu jadwalnya lewat cron (keluarannya dibuang, gagal diam-diam) dan berkas ditaruh di `/var/mail` yang izinnya diatur DMS/Dovecot, dan laporan lebih tua dari 6 jam diabaikan tanpa tanda. Panel (UID 10001) tidak boleh membaca kotak surel vmail (0700), jadi tanpa laporan hasilnya "tidak diketahui" | `sudo scripts/setup.sh` (membuat `data/usage` 755), `sudo docker compose up -d --force-recreate mailserver admin`, tunggu 1 menit, lalu `sudo scripts/check-usage-report.sh`. Log: `sudo docker logs mailserver 2>&1 \| grep user-patches` dan `data/usage/usage-report.err`. Skrip pemeriksa memastikan laporan ada, berumur < 30 menit, mencantumkan semua akun, dan terbaca dari `admin-panel`; `healthcheck.sh` memanggilnya. Banner yang sama tampil di panel saat laporan hilang atau macet. |
+| `permission denied` di log Caddy atau panel admin (`sudo docker compose logs --tail=100 caddy admin`), data tidak terbaca, setelah `chown -R` pada `/opt/mail` | `chown -R` menimpa pemilik `data/` (panel 10001, Roundcube 33, surel 5000, sisanya root). `setup.sh` versi lama hanya memperbaiki `data/admin` sebagai folder, bukan isinya | `sudo scripts/fix-permissions.sh` (rekursif, aman diulang, wajib root; `setup.sh` juga memanggilnya), lalu `sudo docker compose up -d --force-recreate caddy admin roundcube`. |
+| `docker compose` memperingatkan `The "xxxx" variable is not set. Defaulting to a blank string` dan Caddy gagal memuat basic auth | Hash bcrypt di `ADMIN_BASIC_HASH` tidak dikutip. Tanda `$` dibaca compose sebagai variabel (mis. `$2a$14$...`). Mengisi kata sandi biasa (bukan hash) juga merusak Caddy | Bungkus hash dengan kutip tunggal: `ADMIN_BASIC_HASH='$2a$14$...'`. Cara paling aman: `sudo scripts/admin-basic-auth.sh` (mencetak hash valid dan bisa menulisnya ke `.env`), lalu `sudo docker compose up -d caddy`. Bila tidak ingin basic auth, kosongkan `ADMIN_BASIC_HASH`. |
+| Panel admin menampilkan galat 500 atau "Terjadi galat internal." | Galat di aplikasi (sering izin `data/admin` atau `config/dms`) | `sudo docker compose logs --tail=100 admin` (ada traceback), lalu `sudo scripts/fix-permissions.sh` bila galatnya `PermissionError`. Lihat juga [MENGELOLA-AKUN.md](MENGELOLA-AKUN.md). |
 | Surel keluar masuk spam | PTR, SPF, DKIM, DMARC belum benar | Bagian 10 dan 11, uji dengan mail-tester.com. |
 | `setup.sh`: "Sertifikat belum tersedia" | Caddy belum menerbitkan sertifikat internal | `sudo docker compose logs caddy`, lalu jalankan ulang `sudo scripts/setup.sh`. |
 
@@ -768,7 +774,7 @@ nano .env
 | `ADMIN_BASIC_USER`, `ADMIN_BASIC_HASH` | Basic auth Caddy opsional di depan halaman login. Buat dengan `scripts/admin-basic-auth.sh`. Kosong = mati |
 | `AUDIT_RETENTION_DAYS` | Umur audit (hari) sebelum dipangkas otomatis. Bawaan 365, 0 = tidak dipangkas |
 | `ADMIN_TRUST_DAYS` | Masa "percayai perangkat ini" di login panel (bawaan 30 hari, 0 = fitur mati). Lihat KEAMANAN.md 9.1a |
-| `ADMIN_SESSION_IDLE_MIN`, `ADMIN_SESSION_MAX_HOURS`, `ADMIN_ENROLL_TOKEN_HOURS` | Batas sesi diam (20 menit), sesi total (8 jam), dan masa token pendaftaran 2FA (24 jam) |
+| `ADMIN_SESSION_IDLE_MIN`, `ADMIN_SESSION_MAX_HOURS`, `ADMIN_ENROLL_MINUTES` | Batas sesi diam (20 menit), sesi total (8 jam), dan masa pendaftaran 2FA yang belum selesai (15 menit) |
 | `MEM_ADMIN` | Batas memori kontainer, bawaan `96m` |
 | `ADMIN_UID`, `ADMIN_GID` | Pemilik proses panel dan folder `data/admin`, bawaan `10001` |
 | `DEFAULT_QUOTA_MB` | Kuota bawaan akun baru dan akun tanpa kuota sendiri (jadi `POSTFIX_MAILBOX_SIZE_LIMIT` di DMS), bawaan `1024`. Jangan 0 |
@@ -786,7 +792,7 @@ sudo docker compose up -d --build admin caddy
 sudo docker compose ps admin caddy
 ```
 
-`setup.sh` memberi UID panel izin tulis pada **folder** `config/dms` (lewat `setfacl` bila ada, jika tidak `chown` folder tanpa `-R`). Izin berkas di dalamnya tidak diubah. Panel perlu izin pada folder karena menulis berkas sementara lalu me-rename-nya agar penulisan berkas akun atomik.
+`setup.sh` memanggil `scripts/fix-permissions.sh` (bisa juga dijalankan sendiri, rekursif dan idempoten): `data/admin` ke `ADMIN_UID:ADMIN_GID` (folder 700, berkas 600), `data/roundcube/db` ke 33:33, `data/caddy`, `data/certs`, `data/usage`, `data/mail-logs`, `backups`, `migration/logs` ke root (certs 700, usage 755), dan `data/mail-data` ke 5000:5000 (pengguna `docker`/vmail bawaan docker-mailserver v17). Skrip ini juga memberi UID panel izin tulis pada **folder** `config/dms` (lewat `setfacl` bila ada, jika tidak `chown` folder tanpa `-R`). Izin berkas di dalamnya tidak diubah. Panel perlu izin pada folder karena menulis berkas sementara lalu me-rename-nya agar penulisan berkas akun atomik.
 
 ### 17.4 Admin pertama dan 2FA
 
@@ -795,7 +801,7 @@ sudo docker compose ps admin caddy
 sudo docker compose exec -it admin python -m app.cli create-admin NAMA --role superadmin
 ```
 
-Perintah itu mencetak **token pendaftaran 2FA** (sekali pakai, berlaku 24 jam). Bila kontainer `admin` belum berjalan, ganti `exec` dengan `run --rm`. Buka `https://admin-mail.bengkayangkab.go.id`, isi nama, password, dan token (bagian "Pertama kali masuk?"), lalu daftarkan 2FA TOTP saat diminta (panel menampilkan kunci dan URI `otpauth://`, tanpa kode QR: ketik kunci itu ke aplikasi autentikator). Simpan **kode pemulihan** yang ditampilkan sesudahnya. Token baru: `docker compose exec admin python -m app.cli enroll-token NAMA`. Bila ponsel dan kode pemulihan hilang, reset lewat superadmin lain di menu Admin, atau lewat CLI: `docker compose exec admin python -m app.cli reset-admin-totp NAMA` (mencetak token baru). Detail perintah: [MENGELOLA-AKUN.md](MENGELOLA-AKUN.md#admin-pertama-bootstrap).
+Perintah itu hanya membuat akun. Buka `https://admin-mail.bengkayangkab.go.id`, isi nama dan password, **kosongkan kolom kode 2FA**, lalu daftarkan 2FA TOTP saat diminta (panel menampilkan kode QR untuk dipindai, dengan kunci teks sebagai cadangan). Simpan **kode pemulihan** yang ditampilkan sesudahnya. Bila ponsel dan kode pemulihan hilang, reset lewat superadmin lain di menu Admin, atau lewat CLI: `docker compose exec admin python -m app.cli reset-admin-totp NAMA` (admin lalu mendaftar ulang saat login berikutnya, tanpa token). Bila kontainer `admin` belum berjalan, ganti `exec` dengan `run --rm`. Risiko sisa: siapa pun yang tahu password sebelum admin mendaftar 2FA dapat mendaftar lebih dulu, lihat [KEAMANAN.md bagian 9.1](KEAMANAN.md#91-pendaftaran-2fa-saat-pertama-masuk-tanpa-token). Detail perintah: [MENGELOLA-AKUN.md](MENGELOLA-AKUN.md#admin-pertama-bootstrap).
 
 Mode `CADDY_TLS=internal` menghasilkan sertifikat self-signed, dan browser akan memberi peringatan. Cookie sesi panel bertanda Secure, jadi panel tetap harus dibuka lewat HTTPS.
 
@@ -821,7 +827,7 @@ Setelah mengubah `ADMIN_ALLOW`: `sudo docker compose up -d caddy`. Uji dari IP d
 
 Pemecahan masalah singkat:
 
-- Panel gagal menulis akun ("izin ditolak"): jalankan ulang `sudo scripts/setup.sh`, atau periksa `ls -ld config/dms data/admin` (pemilik atau ACL harus UID `ADMIN_UID`).
+- Panel gagal menulis akun ("izin ditolak"): jalankan `sudo scripts/fix-permissions.sh` (atau ulang `sudo scripts/setup.sh`), atau periksa `ls -ld config/dms data/admin` (pemilik atau ACL harus UID `ADMIN_UID`).
 - IP di log audit tampak `172.28.0.x`: header `X-Real-IP` dari Caddy tidak sampai. Periksa `TRUSTED_PROXY` dan Caddyfile.
 <!-- panel-admin:selesai -->
 
@@ -851,10 +857,10 @@ sudo docker compose up -d --force-recreate mailserver   # berkas config/dms (use
 
 Surel tidak hilang karena data ada di `data/`. Mailserver beberapa menit tidak melayani selama dibuat ulang.
 
-**Variabel `.env` baru.** `.env` lama tidak diubah otomatis. Bandingkan dengan `.env.example` (blok "Panel admin" di dalamnya) dan tambahkan yang belum ada. Yang relevan untuk panel: `ADMIN_BASIC_USER` dan `ADMIN_BASIC_HASH` (basic auth Caddy opsional, buat dengan `scripts/admin-basic-auth.sh`), `AUDIT_RETENTION_DAYS`, `ADMIN_SESSION_IDLE_MIN`, `ADMIN_SESSION_MAX_HOURS`, `ADMIN_ENROLL_TOKEN_HOURS`, dan `DEFAULT_QUOTA_MB`. Semuanya punya nilai bawaan, jadi tidak wajib diisi. Penjelasan ada di [bagian 17.2](#172-variabel-env). Setelah mengubah `.env`, jalankan `sudo docker compose up -d`.
+**Variabel `.env` baru.** `.env` lama tidak diubah otomatis. Bandingkan dengan `.env.example` (blok "Panel admin" di dalamnya) dan tambahkan yang belum ada. Yang relevan untuk panel: `ADMIN_BASIC_USER` dan `ADMIN_BASIC_HASH` (basic auth Caddy opsional, buat dengan `scripts/admin-basic-auth.sh`), `AUDIT_RETENTION_DAYS`, `ADMIN_SESSION_IDLE_MIN`, `ADMIN_SESSION_MAX_HOURS`, `ADMIN_ENROLL_MINUTES`, dan `DEFAULT_QUOTA_MB`. Semuanya punya nilai bawaan, jadi tidak wajib diisi. Penjelasan ada di [bagian 17.2](#172-variabel-env). Setelah mengubah `.env`, jalankan `sudo docker compose up -d`.
 
 **Tema Roundcube.** Perubahan di `branding/custom.css` dan `branding/custom.js` terbaca dari mount folder, jadi cukup muat ulang browser dengan Ctrl+F5 (cache browser bisa menahan berkas lama). Bila `branding/favicon.ico` atau `watermark.html` yang diganti, buat ulang kontainer `roundcube` seperti di atas.
 
-**Pendaftaran 2FA admin.** Sejak versi ini, pendaftaran TOTP memakai token pendaftaran sekali pakai (berlaku `ADMIN_ENROLL_TOKEN_HOURS`, bawaan 24 jam), bukan lagi kunci yang muncul setelah password benar. Admin yang sudah punya 2FA tidak terpengaruh. Admin yang belum mendaftar atau perlu mengulang meminta token baru: `sudo docker compose exec admin python -m app.cli enroll-token NAMA`, atau superadmin lain lewat menu **Admin**. Detail: [MENGELOLA-AKUN.md](MENGELOLA-AKUN.md#admin-pertama-bootstrap).
+**Pendaftaran 2FA admin.** Tanpa token pendaftaran: admin yang belum punya 2FA login dengan password dan kolom 2FA kosong, lalu mendaftar dengan QR (berlaku `ADMIN_ENROLL_MINUTES`, bawaan 15 menit). Admin yang sudah punya 2FA tidak terpengaruh, dan catatan lama yang membawa token otomatis dirapikan. Bila panel menjawab "Terjadi galat internal.", lihat `sudo docker compose logs admin` dan [MENGELOLA-AKUN.md](MENGELOLA-AKUN.md#panel-admin-tidak-bisa-masuk-terjadi-galat-internal).
 
 **Belum diuji.** Perintah di bagian ini ditulis dari konfigurasi repo dan belum dijalankan di server nyata.

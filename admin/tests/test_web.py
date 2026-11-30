@@ -1,4 +1,6 @@
 import http.client
+import io
+import json
 import os
 import time
 import re
@@ -91,8 +93,7 @@ class WebTest(unittest.TestCase):
     def login(self, name, pw):
         c = self.client()
         c.req("GET", "/login")
-        token = self.app.admins.create_enroll_token(name)
-        st, h, _ = c.post("/login", username=name, password=pw, code="", token=token)
+        st, h, _ = c.post("/login", username=name, password=pw, code="")
         self.assertEqual((st, h["location"]), (303, "/enroll"))
         c.req("GET", "/enroll")
         st, _, body = c.post("/enroll", code=auth.totp_now(self.app.admins.get(name)["totp"]))
@@ -334,7 +335,7 @@ class WebTest(unittest.TestCase):
         c = self.client()
         c.req("GET", "/login")
         before = c.cookie
-        c.post("/login", username="budi", password=SUPER_PW, code="", token=self.app.admins.create_enroll_token("budi"))
+        c.post("/login", username="budi", password=SUPER_PW, code="")
         self.assertNotEqual(before, c.cookie)
 
     def test_csrf_required(self):
@@ -444,7 +445,7 @@ class WebTest(unittest.TestCase):
     def test_enroll_gate_and_change_password(self):
         c = self.client()
         c.req("GET", "/login")
-        c.post("/login", username="budi", password=SUPER_PW, code="", token=self.app.admins.create_enroll_token("budi"))
+        c.post("/login", username="budi", password=SUPER_PW, code="")
         st, h, _ = c.req("GET", "/accounts")
         self.assertEqual((st, h["location"]), (303, "/enroll"))
         c2 = self.login("sari", HELP_PW)
@@ -458,11 +459,11 @@ class WebTest(unittest.TestCase):
         with open(os.path.join(self.cfg.data_dir, "audit.log")) as f:
             return f.read()
 
-    def test_unenrolled_password_only_never_gets_secret(self):
+    def test_wrong_password_never_reveals_secret_or_starts_enrol(self):
         secret = self.app.admins.get("budi")["totp"]
         c = self.client()
         c.req("GET", "/login")
-        st, h, body = c.post("/login", username="budi", password=SUPER_PW, code="")
+        st, h, body = c.post("/login", username="budi", password="salah-Salah-1", code="")
         self.assertEqual(st, 401)
         self.assertNotIn(secret, body)
         for path in ("/enroll", "/", "/accounts", "/recovery"):
@@ -470,27 +471,18 @@ class WebTest(unittest.TestCase):
             self.assertEqual((st, h["location"]), (303, "/login"), path)
             self.assertNotIn(secret, body)
         self.assertEqual(self.app.admins.get("budi")["totp"], secret)
-        # token salah atau kedaluwarsa tidak cukup
-        st, _, body = c.post("/login", username="budi", password=SUPER_PW, code="", token="AAAA-BBBB-CCCC-DDDD-EEEE")
-        self.assertEqual(st, 401)
-        expired = self.app.admins.create_enroll_token("budi", ttl=-1)
-        self.assertEqual(c.post("/login", username="budi", password=SUPER_PW, code="", token=expired)[0], 401)
         self.assertIn("login_gagal", self.audit_text())
+        self.assertNotIn("token", c.req("GET", "/login")[2].lower().replace("token keamanan", ""))
 
-    def test_valid_token_once_then_enroll_blocks_other_pages_and_recovery_codes(self):
-        token = self.app.admins.create_enroll_token("sari")
+    def test_enrol_without_token_blocks_other_pages_and_shows_recovery_codes(self):
         c = self.client()
         c.req("GET", "/login")
-        st, h, _ = c.post("/login", username="sari", password=HELP_PW, code="", token=token)
+        st, h, _ = c.post("/login", username="sari", password=HELP_PW, code="")
         self.assertEqual((st, h["location"]), (303, "/enroll"))
         for path in ("/", "/accounts", "/password", "/recovery"):
             self.assertEqual(c.req("GET", path)[1]["location"], "/enroll", path)
         st, _, body = c.req("GET", "/enroll")
         self.assertIn(self.app.admins.get("sari")["totp"], body)
-        # token sekali pakai
-        c2 = self.client()
-        c2.req("GET", "/login")
-        self.assertEqual(c2.post("/login", username="sari", password=HELP_PW, code="", token=token)[0], 401)
         self.assertEqual(c.post("/enroll", code="000000")[0], 303)   # kode salah, tetap terkunci di /enroll
         st, _, body = c.post("/enroll", code=auth.totp_now(self.app.admins.get("sari")["totp"]))
         self.assertEqual(st, 200)
@@ -499,8 +491,94 @@ class WebTest(unittest.TestCase):
         self.assertEqual(c.req("GET", "/")[0], 200)
         self.assertNotIn(codes[0], c.req("GET", "/recovery")[2])
         log = self.audit_text()
-        self.assertNotIn(token, log)
+        self.assertIn("enroll_2fa_mulai", log)
+        self.assertIn("enroll_2fa_selesai", log)
         self.assertNotIn(codes[0], log)
+        self.assertNotIn(self.app.admins.get("sari")["totp"], log)
+
+    def test_pending_enrol_expires_and_blocks_other_pages(self):
+        c = self.client()
+        c.req("GET", "/login")
+        c.post("/login", username="sari", password=HELP_PW, code="")
+        c.req("GET", "/enroll")
+        d = self.app.admins._load()
+        d["sari"]["enroll_exp"] = int(time.time()) - 1
+        self.app.admins._save(d)
+        secret = self.app.admins.get("sari")["totp"]
+        st, h, _ = c.post("/enroll", code=auth.totp_now(secret))
+        self.assertEqual((st, h["location"]), (303, "/login"))
+        self.assertFalse(self.app.admins.get("sari")["enrolled"])
+        self.assertEqual(c.req("GET", "/")[1]["location"], "/login")
+
+    def test_enrol_code_guessing_is_locked_out(self):
+        c = self.client()
+        c.req("GET", "/login")
+        c.post("/login", username="sari", password=HELP_PW, code="")
+        c.req("GET", "/enroll")
+        for _ in range(4):
+            self.assertEqual(c.post("/enroll", code="000000")[1]["location"], "/enroll")
+        st, h, _ = c.post("/enroll", code="000000")
+        self.assertEqual(h["location"], "/login")                # sesi dibatalkan
+        self.assertGreater(self.app.lock_user.remaining("e:sari"), 0)
+        self.assertIn("lockout_mulai", self.audit_text())
+
+    def test_old_enroll_token_record_can_login_and_enrol(self):
+        d = self.app.admins._load()
+        d["sari"]["enroll_token"] = {"hash": "a" * 64, "exp": int(time.time()) + 3600}
+        self.app.admins._save(d)
+        c = self.client()
+        c.req("GET", "/login")
+        st, h, _ = c.post("/login", username="sari", password=HELP_PW, code="", token="apa-saja")
+        self.assertEqual((st, h["location"]), (303, "/enroll"))
+        c.req("GET", "/enroll")
+        self.assertEqual(c.post("/enroll", code=auth.totp_now(self.app.admins.get("sari")["totp"]))[0], 200)
+        self.assertNotIn("enroll_token", open(self.app.admins.path).read())
+
+    def test_unhandled_error_is_logged_with_traceback(self):
+        import contextlib
+        def boom(*a, **k):
+            raise RuntimeError("kaboom-uji")
+        self.app.admins.authenticate = boom
+        c = self.client()
+        c.req("GET", "/login")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            st, _, body = c.post("/login", username="budi", password=SUPER_PW, code="")
+        self.assertEqual(st, 500)
+        self.assertIn("Terjadi galat internal.", body)
+        self.assertIn("Traceback", err.getvalue())
+        self.assertIn("kaboom-uji", err.getvalue())
+        self.assertNotIn(SUPER_PW, err.getvalue())
+
+    def test_corrupt_data_files_do_not_break_login(self):
+        for name in ("trusted-devices.json", "lockout-user.json", "lockout-ip.json"):
+            with open(os.path.join(self.cfg.data_dir, name), "w") as f:
+                f.write('{"x": [1, "a"], "y": 5}' if name.startswith("lockout") else "[1, 2")
+        from app.web import App
+        app2 = App(self.cfg)
+        self.assertEqual(app2.lock_user.remaining("u:x"), 0)
+        self.assertEqual(app2.trust.list("budi"), [])
+        d = {"h" + str(i): v for i, v in enumerate([5, "x", None, {"user": 1}, {"user": "budi"}])}
+        with open(app2.trust.path, "w") as f:
+            json.dump(d, f)
+        self.assertEqual(app2.trust.list("budi"), [])
+        self.assertFalse(app2.trust.valid("tok", "budi", 0, "p"))
+
+    def test_startup_check_reports_unreadable_data_dir(self):
+        from app.web import check_data_dir
+        self.assertEqual(check_data_dir(self.cfg), [])
+        if os.geteuid() == 0:
+            return
+        os.chmod(self.cfg.data_dir, 0)
+        self.addCleanup(os.chmod, self.cfg.data_dir, 0o700)
+        probs = check_data_dir(self.cfg)
+        self.assertTrue(probs)
+        self.assertIn("chown", " ".join(probs))
+        os.chmod(self.cfg.data_dir, 0o700)
+        p = os.path.join(self.cfg.data_dir, "admins.json")
+        os.chmod(p, 0)
+        self.addCleanup(os.chmod, p, 0o600)
+        self.assertIn("admins.json", " ".join(check_data_dir(self.cfg)))
 
     def test_recovery_code_login_regenerate(self):
         self.login("budi", SUPER_PW)
@@ -538,37 +616,33 @@ class WebTest(unittest.TestCase):
         c2.req("GET", "/login")
         self.assertEqual(c2.post("/login", username="budi", password=SUPER_PW, code=self.last_recovery[1])[0], 303)
 
-    def test_superadmin_issues_token_and_reset_returns_token(self):
+    def test_superadmin_reset_and_new_admin_hand_out_no_token(self):
         c = self.login("budi", SUPER_PW)
         c.req("GET", "/admins")
-        st, h, _ = c.post("/admins/enroll-token", name="sari")
-        body = c.follow((st, h, ""))[2]
-        m = re.search(r'<code id="gp" class="secret">([A-Z0-9]{4}(?:-[A-Z0-9]{4}){4})</code>', body)
-        self.assertIsNotNone(m)
-        self.assertIn("Buat token 2FA", body)
-        d = self.client()
-        d.req("GET", "/login")
-        self.assertEqual(d.post("/login", username="sari", password=HELP_PW, code="", token=m.group(1))[0], 303)
-        self.assertNotIn(m.group(1), self.audit_text())
-        # helpdesk tidak boleh
+        body = c.req("GET", "/admins")[2]
+        self.assertNotIn("token 2FA", body.lower())
+        self.assertEqual(c.post("/admins/enroll-token", name="sari")[0], 404)
+        # helpdesk tidak boleh mereset
         e = self.login("sari", HELP_PW)
-        self.assertEqual(e.post("/admins/enroll-token", name="budi")[0], 403)
-        # reset 2FA mencabut sesi dan memberi token baru
+        self.assertEqual(e.post("/admins/reset-totp", name="budi")[0], 403)
+        # reset 2FA mencabut sesi dan tidak memberi token
         st, h, _ = c.post("/admins/reset-totp", name="sari")
-        self.assertIn("Token pendaftaran baru", c.follow((st, h, ""))[2])
+        body = c.follow((st, h, ""))[2]
+        self.assertIn("direset", body)
+        self.assertIsNone(re.search(r'id="gp"', body))
         self.assertEqual(e.req("GET", "/accounts")[1]["location"], "/login")
-        # admin baru lewat UI: kata sandi dan token tampil sekali
+        # admin baru lewat UI: hanya kata sandi tampil sekali
         st, h, _ = c.post("/admins/new", name="dewi", role="helpdesk", generate="1", password="")
         body = c.follow((st, h, ""))[2]
-        self.assertEqual(len(re.findall(r'class="secret"', body)), 2)
-        self.assertIn('id="gp1"', body)
+        self.assertEqual(len(re.findall(r'class="secret"', body)), 1)
+        self.assertIn('id="gp"', body)
 
     def test_no_username_enumeration_and_backoff(self):
         c = self.client()
         c.req("GET", "/login")
         seen = {}
         for name in ("budi", "tidakada"):
-            seen[name] = [c.post("/login", username=name, password="salah-Salah-1", code="", token="")[0] for _ in range(1)]
+            seen[name] = [c.post("/login", username=name, password="salah-Salah-1", code="")[0] for _ in range(1)]
         self.assertEqual(seen["budi"], seen["tidakada"])
         # lockout per akun: IP lain (X-Real-IP dipercaya hanya dari proksi, jadi uji lewat lock_user langsung)
         for name in ("budi", "tidakada"):
@@ -685,10 +759,9 @@ class WebTest(unittest.TestCase):
 
     # ---- QR dan ganti/reset 2FA -------------------------------------
     def test_enroll_page_has_qr_and_text_fallback_no_store(self):
-        token = self.app.admins.create_enroll_token("sari")
         c = self.client()
         c.req("GET", "/login")
-        c.post("/login", username="sari", password=HELP_PW, code="", token=token)
+        c.post("/login", username="sari", password=HELP_PW, code="")
         st, h, body = c.req("GET", "/enroll")
         secret = self.app.admins.get("sari")["totp"]
         self.assertIn("<svg", body)
@@ -810,8 +883,7 @@ class WebTest(unittest.TestCase):
         self.assertIn("Reset 2FA", budi.req("GET", "/admins")[2])
         st, h, _ = budi.post("/admins/reset-totp", name="sari")
         body = budi.follow((st, h, ""))[2]
-        m = re.search(r'<code id="gp" class="secret">([A-Z0-9]{4}(?:-[A-Z0-9]{4}){4})</code>', body)
-        self.assertIsNotNone(m)
+        self.assertIsNone(re.search(r'id="gp"', body))
         rec = self.app.admins.get("sari")
         self.assertNotEqual(rec["totp"], old)
         self.assertFalse(rec["enrolled"])
@@ -821,17 +893,18 @@ class WebTest(unittest.TestCase):
         for code in (auth.totp_now(old, time.time() + 30), old_codes[0]):
             d = self.client()
             d.req("GET", "/login")
-            self.assertEqual(d.post("/login", username="sari", password=HELP_PW, code=code)[0], 401)
-        # token baru mendaftarkan perangkat baru dengan QR
+            st, h, _ = d.post("/login", username="sari", password=HELP_PW, code=code)
+            self.assertEqual(h["location"], "/enroll")           # kode lama tidak memberi akses, hanya pendaftaran
+            self.assertEqual(d.req("GET", "/accounts")[1]["location"], "/enroll")
+        # login dengan kata sandi saja mendaftarkan perangkat baru dengan QR
         d = self.client()
         d.req("GET", "/login")
-        self.assertEqual(d.post("/login", username="sari", password=HELP_PW, code="", token=m.group(1))[1]["location"], "/enroll")
+        self.assertEqual(d.post("/login", username="sari", password=HELP_PW, code="")[1]["location"], "/enroll")
         body = d.req("GET", "/enroll")[2]
         self.assertIn("<svg", body)
         self.assertEqual(d.post("/enroll", code=auth.totp_now(self.app.admins.get("sari")["totp"]))[0], 200)
         log = self.audit_text()
         self.assertIn("reset_2fa", log)
-        self.assertNotIn(m.group(1), log)
 
     def test_reset_2fa_authorization_csrf_and_self(self):
         sari = self.login("sari", HELP_PW)
@@ -859,7 +932,7 @@ class WebTest(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(cli.main(["reset-2fa", "sari"]), 0)
-        self.assertRegex(out.getvalue(), r"[A-Z0-9]{4}(-[A-Z0-9]{4}){4}")
+        self.assertNotRegex(out.getvalue(), r"[A-Z0-9]{4}(-[A-Z0-9]{4}){4}")
         self.assertEqual(sari.req("GET", "/accounts")[1]["location"], "/login")   # tanpa restart server
         self.assertNotEqual(self.app.admins.get("sari")["totp"], old)
         with contextlib.redirect_stdout(io.StringIO()):
@@ -997,12 +1070,12 @@ class TrustTest(WebTest):
         b.req("GET", "/admins")
         b.post("/admins/reset-totp", name="sari")
         self.assertEqual(self.app.trust.list("sari"), [])
-        self.assertEqual(self.fresh_login(c, "sari", HELP_PW)[0], 401)
+        self.assertEqual(self.fresh_login(c, "sari", HELP_PW)[1]["location"], "/enroll")   # tepercaya tidak berlaku, hanya pendaftaran
 
     def test_invalidated_on_cli_style_reset(self):
         c = self.trusted_login("sari", HELP_PW)
         self.app.admins.reset_totp("sari")   # generasi naik, catatan lama tidak berlaku walau berkas tidak dibersihkan
-        self.assertEqual(self.fresh_login(c, "sari", HELP_PW)[0], 401)
+        self.assertEqual(self.fresh_login(c, "sari", HELP_PW)[1]["location"], "/enroll")   # tepercaya tidak berlaku, hanya pendaftaran
 
     def test_invalidated_on_2fa_change(self):
         c = self.trusted_login("sari", HELP_PW)
@@ -1098,10 +1171,10 @@ class CliTest(unittest.TestCase):
         self.assertEqual(auth.AdminStore(tmp).list(), [("budi", "superadmin", False)])
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(cli.main(["enroll-token", "budi"]), 0)
-        self.assertRegex(out.getvalue(), r"[A-Z0-9]{4}(-[A-Z0-9]{4}){4}")
-        with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(cli.main(["reset-admin-totp", "budi"]), 0)
+        self.assertNotRegex(out.getvalue(), r"[A-Z0-9]{4}(-[A-Z0-9]{4}){4}")
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            cli.main(["enroll-token", "budi"])
 
 
 

@@ -61,24 +61,8 @@ fi
 load_env
 
 mkdir -p data/{mail-data,mail-state,mail-logs,usage,certs,caddy,roundcube/db} backups migration/logs
-chmod 700 data/certs backups migration/logs
-# Laporan pemakaian untuk panel admin: ditulis mailserver (root), dibaca panel (UID lain), jadi harus 755.
-chmod 755 data/usage
-# Panel admin: data/admin (admins.json, audit.log) hanya untuk UID panel.
-mkdir -p data/admin
-chmod 700 data/admin
-chown "${ADMIN_UID:-10001}:${ADMIN_GID:-10001}" data/admin || die "Gagal chown data/admin (jalankan dengan sudo)."
-# Panel menulis postfix-accounts.cf, dovecot-quotas.cf, dan postfix-virtual.cf lewat berkas sementara
-# di folder yang sama lalu rename. Itu butuh izin tulis pada FOLDER config/dms (bukan seluruh isinya).
-# Bila setfacl ada, beri ACL khusus UID panel agar pemilik folder tidak berubah; bila tidak, chown folder
-# (tanpa -R) ke UID panel. Isi folder, termasuk kunci DKIM, tidak diubah izinnya.
-if command -v setfacl >/dev/null 2>&1 && setfacl -m "u:${ADMIN_UID:-10001}:rwx" config/dms 2>/dev/null; then
-  :
-else
-  chown "${ADMIN_UID:-10001}:${ADMIN_GID:-10001}" config/dms || die "Gagal mengatur izin config/dms untuk panel admin."
-fi
-# Roundcube berjalan sebagai www-data (uid 33). Jangan pernah membuka izin ke semua pengguna.
-chown -R 33:33 data/roundcube/db || die "Gagal chown data/roundcube/db ke 33:33 (jalankan dengan sudo)."
+# Pemilik dan izin semua folder data (rekursif, idempoten): lihat scripts/fix-permissions.sh
+"$ROOT_DIR/scripts/fix-permissions.sh" || die "Gagal mengatur izin data (jalankan dengan sudo)."
 
 docker compose --env-file .env config -q
 log "Menjalankan Caddy dan Roundcube dahulu untuk menghasilkan sertifikat..."

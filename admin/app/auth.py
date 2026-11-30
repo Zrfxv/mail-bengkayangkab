@@ -6,7 +6,9 @@ import json
 import os
 import re
 import secrets
+import shutil
 import struct
+import sys
 import threading
 import time
 
@@ -25,9 +27,9 @@ COMMON = {
 }
 LEET = str.maketrans({"0": "o", "1": "l", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s", "!": "i"})
 ISSUER = "Email Bengkayang"
-ENROLL_TTL = 24 * 3600          # masa berlaku token pendaftaran 2FA
+ENROLL_TTL = 15 * 60            # masa berlaku pendaftaran 2FA yang belum selesai
 RECOVERY_COUNT = 10
-TOKEN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 
 # ---- kata sandi -----------------------------------------------------
@@ -132,6 +134,8 @@ def totp_now(secret_b32, t=None, digits=6):
 def verify_totp(secret_b32, code, last_step=0, t=None):
     """Kembalikan step yang cocok (lebih besar dari last_step) atau None."""
     code = (code or "").strip().replace(" ", "")
+    if not secret_b32:
+        return None
     if len(code) != 6 or not code.isdigit():
         return None
     step = int((time.time() if t is None else t) // 30)
@@ -149,9 +153,9 @@ def otpauth_uri(username, secret):
         quote(ISSUER), quote(username), secret, quote(ISSUER))
 
 
-# ---- token pendaftaran dan kode pemulihan ---------------------------
+# ---- kode pemulihan ---------------------------
 def _rand_groups(n_groups, size):
-    return "-".join("".join(secrets.choice(TOKEN_ALPHABET) for _ in range(size)) for _ in range(n_groups))
+    return "-".join("".join(secrets.choice(CODE_ALPHABET) for _ in range(size)) for _ in range(n_groups))
 
 
 def _norm_code(text):
@@ -162,30 +166,82 @@ def _digest(text):
     return hashlib.sha256(_norm_code(text).encode()).hexdigest()
 
 
-def new_enroll_token():
-    return _rand_groups(5, 4)        # 20 karakter, sekitar 100 bit
-
-
 def new_recovery_codes(n=RECOVERY_COUNT):
     return [_rand_groups(2, 5) for _ in range(n)]   # 10 karakter, sekitar 50 bit
 
 
 # ---- penyimpanan admin ----------------------------------------------
 class AdminStore:
-    def __init__(self, data_dir, domain=""):
+    def __init__(self, data_dir, domain="", enroll_ttl=ENROLL_TTL):
         self.domain = domain
+        self.enroll_ttl = enroll_ttl
         self.path = os.path.join(data_dir, "admins.json")
         self.data_dir = data_dir
         self._lock = threading.RLock()
         self._dummy = None
+        self._dropped_seen = None
 
     def _load(self):
+        """Baca admins.json dan rapikan catatan lama atau rusak. Berkas rusak dipindah ke *.rusak-<waktu>
+        (bukan ditimpa) dan dicatat ke stderr. Galat izin (OSError) sengaja dilempar agar terlihat di log."""
         try:
             with open(self.path, encoding="utf-8") as f:
                 d = json.load(f)
-            return d if isinstance(d, dict) else {}
-        except (FileNotFoundError, ValueError):
+        except FileNotFoundError:
             return {}
+        except ValueError:
+            self._quarantine()
+            return {}
+        if not isinstance(d, dict):
+            self._quarantine()
+            return {}
+        out = {n: r for n, r in ((n, self._normalize(r)) for n, r in d.items()) if r is not None}
+        dropped = sorted(str(n) for n in d if n not in out)
+        if dropped and dropped != self._dropped_seen:
+            self._dropped_seen = dropped
+            self._backup_before_rewrite(dropped)
+        return out
+
+    def _backup_before_rewrite(self, dropped):
+        """Catatan tanpa kata sandi akan hilang pada penyimpanan berikutnya: catat namanya dan simpan salinan."""
+        dest = "%s.rusak-%d" % (self.path, int(time.time()))
+        try:
+            shutil.copy2(self.path, dest)
+            os.chmod(dest, 0o600)
+            note = "salinan di %s" % os.path.basename(dest)
+        except OSError as ex:
+            note = "salinan gagal (%s)" % type(ex).__name__
+        sys.stderr.write("PERINGATAN: catatan admin tidak valid dibuang dari admins.json: %s (%s)\n" % (", ".join(dropped), note))
+
+    def _quarantine(self):
+        dest = "%s.rusak-%d" % (self.path, int(time.time()))
+        try:
+            os.replace(self.path, dest)
+            sys.stderr.write("PERINGATAN: admins.json tidak dapat dibaca sebagai JSON, dipindah ke %s. "
+                             "Buat ulang admin dengan: python -m app.cli create-admin NAMA --role superadmin\n" % os.path.basename(dest))
+        except OSError as ex:
+            sys.stderr.write("PERINGATAN: admins.json rusak dan tidak dapat dipindah (%s)\n" % type(ex).__name__)
+
+    @staticmethod
+    def _normalize(r):
+        """Catatan format lama: buang enroll_token, isi bidang yang hilang. None bila tidak dapat dipakai."""
+        if not isinstance(r, dict) or not isinstance(r.get("pw"), str):
+            return None
+        r.pop("enroll_token", None)          # format lama: token pendaftaran sudah tidak dipakai
+        if r.get("role") not in ROLES:
+            r["role"] = "helpdesk"           # peran tidak dikenal: hak paling rendah
+        r["enrolled"] = r.get("enrolled") is True
+        if not isinstance(r.get("totp"), str) or not r["totp"]:
+            if r["enrolled"]:
+                r["totp"] = ""               # gagal tertutup: tetap terdaftar, kode TOTP tidak pernah cocok; superadmin harus Reset 2FA
+            else:
+                r["totp"] = new_totp_secret()
+        for k in ("last_step", "gen"):
+            if not isinstance(r.get(k), int) or isinstance(r.get(k), bool):
+                r[k] = 0
+        if not isinstance(r.get("recovery"), list):
+            r["recovery"] = []
+        return r
 
     def _save(self, d):
         os.makedirs(self.data_dir, exist_ok=True)
@@ -215,13 +271,13 @@ class AdminStore:
                        "enrolled": False, "last_step": 0, "created": int(time.time())}
             self._save(d)
 
-    def authenticate(self, name, password, code, token="", trusted=False):
-        """Kembalikan ("ok"|"recovery"|"enroll", role) atau None. Pesan galat sengaja tidak dibedakan.
+    def authenticate(self, name, password, code, trusted=False):
+        """Kembalikan ("ok"|"recovery"|"trusted"|"enroll", role) atau None. Pesan galat sengaja tidak dibedakan.
 
-        Admin yang belum mendaftarkan 2FA hanya mendapat ("enroll", role) bila kata sandi benar DAN token
-        pendaftaran sekali pakai valid dan belum kedaluwarsa. Kata sandi saja tidak pernah cukup.
-        `trusted=True` (cookie perangkat tepercaya sudah diperiksa pemanggil) hanya melewati kode 2FA yang
-        dikosongkan, dan hanya setelah kata sandi benar: hasilnya ("trusted", role)."""
+        Admin yang belum punya 2FA dan memasukkan kata sandi benar mendapat ("enroll", role): rahasia TOTP
+        baru dibuat, berlaku `enroll_ttl` detik, dan sesi itu hanya boleh membuka halaman pendaftaran sampai kode
+        valid dimasukkan. `trusted=True` (cookie perangkat tepercaya sudah diperiksa pemanggil) hanya
+        melewati kode 2FA yang dikosongkan, dan hanya setelah kata sandi benar."""
         with self._lock:
             rec = self._load().get(name)
         if rec is None:
@@ -232,7 +288,7 @@ class AdminStore:
         if not verify_admin_password(password, rec["pw"]):
             return None
         if not rec.get("enrolled"):
-            return self._consume_token(name, token)
+            return self.start_enroll(name)
         if trusted and not (code or "").strip():
             return ("trusted", rec["role"])
         with self._lock:
@@ -252,36 +308,29 @@ class AdminStore:
                 return ("recovery", rec["role"])
             return None
 
-    def _consume_token(self, name, token):
+    def start_enroll(self, name):
+        """Mulai pendaftaran 2FA: rahasia TOTP baru dan waktu mulai. Dipanggil hanya setelah kata sandi terbukti benar."""
         with self._lock:
             d = self._load()
             rec = d.get(name)
-            t = rec.get("enroll_token") if rec else None
-            if not t or not token:
+            if rec is None or rec.get("enrolled"):
                 return None
-            ok = hmac.compare_digest(t["hash"], _digest(token))
-            expired = time.time() > t["exp"]
-            if not ok or expired:
-                return None
-            rec.pop("enroll_token", None)            # sekali pakai
-            rec["totp"] = new_totp_secret()          # rahasia baru, tidak pernah terlihat sebelum token valid
+            exp = rec.get("enroll_exp")
+            if isinstance(exp, int) and time.time() <= exp and rec.get("totp"):
+                return ("enroll", rec["role"])   # pendaftaran berjalan: pakai rahasia yang sama agar QR yang sudah dipindai tetap sah
+            rec["totp"] = new_totp_secret()
             rec["last_step"] = 0
+            rec["enroll_exp"] = int(time.time() + self.enroll_ttl)
             self._save(d)
             return ("enroll", rec["role"])
 
-    def create_enroll_token(self, name, ttl=ENROLL_TTL):
-        """Buat token pendaftaran 2FA sekali pakai untuk admin yang belum terdaftar. Hanya hash yang disimpan."""
-        with self._lock:
-            d = self._load()
-            rec = d.get(name)
-            if rec is None:
-                raise ValueError("Admin tidak ditemukan.")
-            if rec.get("enrolled"):
-                raise ValueError("2FA admin ini sudah aktif. Reset 2FA dahulu bila perlu mendaftar ulang.")
-            token = new_enroll_token()
-            rec["enroll_token"] = {"hash": _digest(token), "exp": int(time.time() + ttl)}
-            self._save(d)
-            return token
+    def enroll_pending(self, name):
+        """True bila admin belum 2FA dan pendaftarannya sudah dimulai serta belum kedaluwarsa."""
+        rec = self.get(name)
+        if not rec or rec.get("enrolled"):
+            return False
+        exp = rec.get("enroll_exp")
+        return isinstance(exp, int) and time.time() <= exp
 
     def confirm_enroll(self, name, code):
         """Kembalikan daftar kode pemulihan (tampil sekali) bila kode benar, atau None."""
@@ -290,9 +339,13 @@ class AdminStore:
             rec = d.get(name)
             if rec is None or rec.get("enrolled"):
                 return None
+            exp = rec.get("enroll_exp")
+            if not (isinstance(exp, int) and time.time() <= exp):
+                return None                          # pendaftaran kedaluwarsa: harus login ulang
             step = verify_totp(rec["totp"], code, rec.get("last_step", 0))
             if step is None:
                 return None
+            rec.pop("enroll_exp", None)
             rec["enrolled"] = True
             rec["last_step"] = step
             codes = new_recovery_codes()
@@ -402,6 +455,6 @@ class AdminStore:
                 raise ValueError("Admin tidak ditemukan.")
             d[name].update({"totp": new_totp_secret(), "enrolled": False, "last_step": 0, "recovery": [],
                             "gen": d[name].get("gen", 0) + 1})   # semua sesi lama berhenti berlaku
-            d[name].pop("enroll_token", None)
+            d[name].pop("enroll_exp", None)
             d[name].pop("pending_totp", None)
             self._save(d)
