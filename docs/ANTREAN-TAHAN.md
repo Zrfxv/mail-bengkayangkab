@@ -42,6 +42,8 @@ Port 587/465 memakai `smtpd_sender_restrictions=$mua_sender_restrictions`, yang 
 
 Batas: tabel mencocokkan alamat penerima persis. Alias yang menuju akun itu (mis. `info@` ke `budi@`) tidak ikut ditangguhkan, karena penerima yang dilihat Postfix saat RCPT TO adalah alias. Tangguhkan alias dengan menghapusnya.
 
+Catatan: tindakan **Tahan** juga berlaku untuk surel port 25 tanpa login yang memakai alamat pengirim akun itu (pengirim bisa dipalsukan). Surel palsu seperti itu ikut masuk antrean tahan, jadi **Lepas semua dari pengirim** bukan aksi massal yang aman. Periksa daftar dulu dan lepas per surel, atau hapus yang mencurigakan.
+
 ### Login
 
 Memakai mekanisme nonaktifkan akun yang sudah ada. Login IMAP, SMTP AUTH, dan webmail gagal. Surel masuk tetap diterima (kecuali pembatasan Terima aktif).

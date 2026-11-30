@@ -47,7 +47,13 @@ if [[ -f "$SEND_ACC" && -f "$RECV_ACC" && -f /etc/postfix/main.cf ]]; then
   done
   grep -q "check_recipient_access texthash:$RECV_ACC" /etc/postfix/main.cf \
     || sed -i -E "s|^(smtpd_recipient_restrictions =)|\1 check_recipient_access texthash:$RECV_ACC,|" /etc/postfix/main.cf
-  echo "user-patches: pembatasan kirim/terima per akun dipasang"
+  # Verifikasi: bila DMS mengganti nama variabel, sed tidak mengena dan harus terlihat di log
+  if postconf -h dms_smtpd_sender_restrictions 2>/dev/null | grep -q "$SEND_ACC" \
+    && postconf -h smtpd_recipient_restrictions 2>/dev/null | grep -q "$RECV_ACC"; then
+    echo "user-patches: pembatasan kirim/terima per akun dipasang"
+  else
+    echo "user-patches: PERINGATAN: pembatasan kirim/terima TIDAK terpasang di main.cf (cek nama variabel DMS)" >&2
+  fi
 else
   echo "user-patches: pembatasan kirim/terima tidak dipasang (berkas atau main.cf tidak ada)" >&2
 fi
@@ -58,7 +64,10 @@ HOLD_SRC=/tmp/docker-mailserver/holdq-worker.sh
 HOLD_DST=/usr/local/bin/holdq-worker
 if [[ -f "$HOLD_SRC" ]]; then
   if install -m 0755 -o root -g root "$HOLD_SRC" "$HOLD_DST" && mkdir -p /var/holdq/req /var/holdq/out; then
-    setsid bash -c 'last=""; while sleep 5; do /usr/local/bin/holdq-worker || echo "holdq-worker gagal $(date)" >&2; cur="$(stat -c %Y:%s '"$SEND_ACC $RECV_ACC"' 2>/dev/null)"; if [[ "$cur" != "$last" ]]; then [[ -n "$last" ]] && postfix reload >/dev/null 2>&1; last="$cur"; fi; done' \
+    # Dua loop terpisah: reload tabel tidak boleh ikut tertahan bila pemroses antrean macet. Pemroses dibatasi timeout.
+    setsid bash -c 'while sleep 5; do timeout 60 /usr/local/bin/holdq-worker || echo "holdq-worker gagal $(date)" >&2; done' \
+      </dev/null >/dev/null 2>&1 &
+    setsid bash -c 'last="$(stat -c %Y:%s '"$SEND_ACC $RECV_ACC"' 2>/dev/null)"; while sleep 2; do cur="$(stat -c %Y:%s '"$SEND_ACC $RECV_ACC"' 2>/dev/null)"; if [[ "$cur" != "$last" ]]; then postfix reload >/dev/null 2>&1; last="$cur"; fi; done' \
       </dev/null >/dev/null 2>&1 &
     echo "user-patches: pemroses antrean tahan berjalan tiap 5 detik"
   else

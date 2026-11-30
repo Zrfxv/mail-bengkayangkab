@@ -105,4 +105,10 @@ for i in $(seq 100 170); do req "$(id "$i")" "refresh"; done
 for _ in 1 2 3 4; do run; done
 [[ ! -s "$tmp/calls" ]] || fail "refresh tidak boleh memanggil apa pun"
 [[ $(grep -c '' "$tmp/q/out/hold-results.tsv") -le 50 ]] || fail "hold-results.tsv harus dipangkas 50 baris"
+# FIFO yang menggantikan berkas permintaan tidak boleh menggantung pekerja
+if command -v timeout >/dev/null; then
+  rm -f "$tmp/q/req/"*; : > "$tmp/calls"
+  mkfifo "$tmp/q/req/$(id 80).req"
+  timeout 20 bash "$here/config/dms/holdq-worker.sh" >/dev/null 2>&1 || fail "pekerja menggantung atau gagal pada FIFO"
+fi
 echo "OK: holdq-worker"

@@ -128,7 +128,8 @@ for f in "$REQ"/*.req; do
   fi
   content=""
   if [[ "$(stat -c %s -- "$f" 2>/dev/null || echo 99999)" -le 512 ]]; then
-    IFS= read -r -n 300 content <"$f" || true
+    # timeout: berkas yang ditukar jadi FIFO setelah pemeriksaan tidak boleh menggantung proses root ini
+    content="$(timeout 2 head -c 300 -- "$f" 2>/dev/null | head -n 1)" || content=""
   fi
   content=${content//$'\r'/}
   rm -f -- "$f"
