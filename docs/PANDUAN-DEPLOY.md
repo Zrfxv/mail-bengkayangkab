@@ -789,7 +789,7 @@ sudo docker compose ps admin caddy
 sudo docker compose exec -it admin python -m app.cli create-admin NAMA --role superadmin
 ```
 
-Bila kontainer `admin` belum berjalan, ganti `exec` dengan `run --rm`. Buka `https://admin-mail.bengkayangkab.go.id`, login, lalu daftarkan 2FA TOTP saat diminta (pindai QR dengan aplikasi autentikator). Bila ponsel hilang, reset lewat superadmin lain di menu Admin, atau lewat CLI: `docker compose exec admin python -m app.cli reset-admin-totp NAMA`. Detail perintah: [MENGELOLA-AKUN.md](MENGELOLA-AKUN.md#admin-pertama-bootstrap).
+Bila kontainer `admin` belum berjalan, ganti `exec` dengan `run --rm`. Buka `https://admin-mail.bengkayangkab.go.id`, login, lalu daftarkan 2FA TOTP saat diminta (panel menampilkan kunci dan URI `otpauth://`, tanpa kode QR: ketik kunci itu ke aplikasi autentikator). Bila ponsel hilang, reset lewat superadmin lain di menu Admin, atau lewat CLI: `docker compose exec admin python -m app.cli reset-admin-totp NAMA`. Detail perintah: [MENGELOLA-AKUN.md](MENGELOLA-AKUN.md#admin-pertama-bootstrap).
 
 Mode `CADDY_TLS=internal` menghasilkan sertifikat self-signed, dan browser akan memberi peringatan. Cookie sesi panel bertanda Secure, jadi panel tetap harus dibuka lewat HTTPS.
 

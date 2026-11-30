@@ -26,12 +26,21 @@ case "$PERCENT" in
 esac
 
 # quota_enforce=no: surel peringatan tetap masuk walau kotak sudah penuh
-{
+# (pengaturan ini ada di dokumentasi resmi Dovecot 2.4, bagian quota_enforce; belum dijalankan di DMS 17)
+LDA=/usr/lib/dovecot/dovecot-lda
+[[ -x "$LDA" ]] || LDA="$(command -v dovecot-lda || true)"
+if [[ -z "$LDA" ]]; then
+  logger -t quota-warning -p mail.err "dovecot-lda tidak ditemukan, peringatan untuk $USER tidak terkirim"
+  exit 0
+fi
+if ! {
   printf 'From: postmaster@%s\n' "$DOMAIN"
   printf 'To: %s\n' "$USER"
   printf 'Subject: %s\n' "$SUBJECT"
   printf 'Date: %s\n' "$(date -R)"
   printf 'MIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\n\n'
   printf '%s\n' "$BODY"
-} | /usr/lib/dovecot/dovecot-lda -d "$USER" -o quota_enforce=no || true
+} | "$LDA" -d "$USER" -o quota_enforce=no; then
+  logger -t quota-warning -p mail.err "gagal mengirim peringatan $PERCENT untuk $USER lewat dovecot-lda"
+fi
 exit 0

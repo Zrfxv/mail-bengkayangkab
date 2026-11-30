@@ -157,7 +157,7 @@ class App:
         self.store = DmsStore(cfg.dms_dir, cfg.data_dir, cfg.domain, cfg.default_quota_mb)
         self.admins = auth.AdminStore(cfg.data_dir)
         self.audit = AuditLog(cfg.data_dir)
-        self.usage = Usage(cfg.mail_dir, cfg.domain)
+        self.usage = Usage(cfg.mail_dir, cfg.domain, background=True)
         self.last = LastLogin(cfg.mail_log)
         self.sessions = Sessions(cfg.idle_timeout, cfg.absolute_timeout)
         self.lock_user = Lockout()
@@ -518,6 +518,7 @@ def make_handler(app: App):
         server_version = "AdminPanel"
         sys_version = ""
         protocol_version = "HTTP/1.1"
+        timeout = 15  # klien yang macet tidak boleh menahan thread selamanya
 
         def log_message(self, fmt, *args):  # tanpa query string dan tanpa isi permintaan
             sys.stderr.write("%s %s %s\n" % (self.client_address[0], self.command, urlsplit(self.path).path))

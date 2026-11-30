@@ -1,5 +1,6 @@
 import http.client
 import os
+import time
 import re
 import shutil
 import sys
@@ -154,6 +155,11 @@ class WebTest(unittest.TestCase):
         os.makedirs(d)
         open(os.path.join(d, "maildirsize"), "w").write("2147483648S\n1800000000 10\n")
         self.app.usage._cache.clear()
+        c.req("GET", "/accounts?q=SITI")  # memicu pemindaian latar
+        for _ in range(100):
+            if self.app.usage.user_bytes("siti.a") is not None:
+                break
+            time.sleep(0.05)
         st, _, body = c.req("GET", "/accounts?q=SITI")
         self.assertIn("siti.a@" + DOM, body)
         self.assertIn("1,7 GB", body)

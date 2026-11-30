@@ -193,9 +193,12 @@ Catatan:
 - Tanpa terminal (stdin bukan TTY) CLI membaca satu baris dari stdin. Dengan terminal ia bertanya dua kali dan tidak menampilkan ketikan.
 - Password admin panel minimal 12 karakter dan maksimal 128 (bila ditolak, pesan kesalahan menyebut alasannya).
 - Perintah lain: `python -m app.cli list-admins` dan `python -m app.cli reset-admin-totp NAMA` (bila admin kehilangan ponsel 2FA).
+- Kebijakan login: setelah 5 kegagalan untuk satu nama admin, nama itu dikunci 30 detik, berlipat dua tiap kegagalan berikutnya sampai 15 menit. Kegagalan dari satu alamat IP dihitung sama, sehingga alamat itu terkunci untuk semua nama. Akibatnya orang yang dapat menjangkau panel bisa mengunci sementara nama admin yang diketahuinya; karena itu batasi `ADMIN_ALLOW`. Sesi habis setelah 15 menit tanpa aktivitas atau 8 jam sejak login.
+- Pemakaian penyimpanan per akun dibaca dari laporan `usage-report.tsv` yang ditulis cron di kontainer mailserver tiap 15 menit (panel tidak membaca isi kotak surel). Bila laporan belum ada atau lebih tua dari 6 jam, panel mencoba membaca langsung; bila tidak boleh, nilainya tampil `?` dan "tidak diketahui", bukan 0. Setelah panel dibuka, nilai bisa kosong beberapa detik karena pemindaian berjalan di latar. Angka panel adalah ukuran berkas, sedangkan persentase webmail dihitung Dovecot dari ukuran pesan, jadi keduanya dapat berbeda sedikit.
+- Akun yang dinonaktifkan tetap menerima surel lewat Postfix dan tetap menghabiskan kuota; hanya login yang ditutup.
 - Panel hanya dapat dibuka lewat HTTPS (cookie sesi `__Host-sid` bertanda Secure), jadi pakai alamat `https://` lewat Caddy, bukan port 8080 langsung.
 
-Saat login pertama panel meminta mendaftarkan 2FA (TOTP): pindai kode QR atau masukkan kunci ke aplikasi autentikator (Google Authenticator, Aegis, FreeOTP), lalu masukkan kode 6 digit. Setelah itu setiap login meminta password dan kode TOTP.
+Saat login pertama panel meminta mendaftarkan 2FA (TOTP): panel menampilkan kunci rahasia dan URI `otpauth://` sebagai teks (tidak ada kode QR, karena panel tanpa dependensi). Ketik kunci itu ke aplikasi autentikator (Google Authenticator, Aegis, FreeOTP) atau tempel URI-nya, lalu masukkan kode 6 digit. Kunci hanya dapat dilihat oleh pemegang password pada layar pendaftaran, jadi serahkan password awal admin baru lewat jalur terpisah dan segera daftarkan 2FA. Saat mereset 2FA admin yang password-nya diduga bocor, ganti juga password admin itu lebih dulu. Setelah itu setiap login meminta password dan kode TOTP.
 
 ### Tugas harian di panel
 

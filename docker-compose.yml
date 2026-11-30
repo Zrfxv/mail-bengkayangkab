@@ -154,14 +154,16 @@ services:
     # Pertimbangan hak akses (detail di docs/KEAMANAN.md bagian panel admin):
     # - TIDAK memakai docker.sock. Alternatif itu (seperti dms-gui) setara akses root ke host, jadi ditolak.
     # - TIDAK ada helper berhak istimewa. Panel menulis langsung berkas akun DMS, yang diterapkan DMS otomatis.
-    # - Panel dapat mengubah akun, kuota, dan alias, serta membaca direktori surel (hanya stat dan
-    #   maildirsize). Panel tidak dapat menjalankan perintah di kontainer lain. Mount ro tetap
-    #   membuat berkas surel terlihat oleh proses panel; kodenya tidak pernah membuka berkas surel.
-    # - Sisa risiko: DMS mengharuskan berkas akun berada di akar config/dms, sehingga seluruh folder itu
-    #   harus rw (os.replace butuh direktori, bukan bind mount satu berkas). Kunci DKIM di
-    #   config/dms/rspamd/dkim ikut terjangkau secara teknis. Mitigasi: filesystem read_only, cap_drop ALL,
-    #   no-new-privileges, tanpa shell di kode, dan dms_store hanya membuka berkas yang ada di daftar putih
-    #   (diuji di admin/tests). Lihat docs/KEAMANAN.md.
+    # - Panel dapat mengubah akun, kuota, dan alias. Pemakaian per kotak surel dibaca dari
+    #   /var/mail/usage-report.tsv (ditulis cron di mailserver, lihat config/dms/usage-report.sh). Panel
+    #   berjalan UID 10001 tanpa kapabilitas, jadi tidak membaca isi kotak surel (vmail, mode 0700);
+    #   bila laporan tidak ada, pemakaian tampil "tidak diketahui", bukan 0.
+    # - DMS mengharuskan berkas akun berada di akar config/dms, sehingga folder itu harus rw (os.replace
+    #   butuh direktori, bukan bind mount satu berkas). Berkas yang dijalankan DMS sebagai root
+    #   (user-patches.sh, dovecot.cf, postfix-main.cf, dst.) dan folder rspamd (termasuk kunci DKIM)
+    #   dipasang ro di atasnya. Sisa risiko: berkas DMS lain yang belum ada bisa dibuat panel
+    #   (mis. postfix-master.cf). Mitigasi lain: filesystem read_only, cap_drop ALL, no-new-privileges,
+    #   dan dms_store hanya membuka berkas daftar putih (diuji di admin/tests). Lihat docs/KEAMANAN.md.
     build: ./admin
     image: mail-bengkayangkab-admin:local
     container_name: admin-panel
@@ -180,6 +182,16 @@ services:
       - /tmp
     volumes:
       - ./config/dms:/dms
+      # Berkas yang dimuat DMS sebagai root dipasang ro di atas folder rw, jadi panel tidak dapat
+      # menimpanya. Semua harus berupa berkas/folder yang SUDAH ada (kalau tidak, Docker membuatnya
+      # sebagai folder milik root). Bila menambah berkas DMS lain (mis. postfix-master.cf), tambahkan di sini.
+      - ./config/dms/user-patches.sh:/dms/user-patches.sh:ro
+      - ./config/dms/quota-warning.sh:/dms/quota-warning.sh:ro
+      - ./config/dms/usage-report.sh:/dms/usage-report.sh:ro
+      - ./config/dms/dovecot.cf:/dms/dovecot.cf:ro
+      - ./config/dms/postfix-main.cf:/dms/postfix-main.cf:ro
+      - ./config/dms/fail2ban-jail.cf:/dms/fail2ban-jail.cf:ro
+      - ./config/dms/rspamd:/dms/rspamd:ro
       - ./data/mail-data:/var/mail:ro
       - ./data/mail-logs:/var/log/mail:ro
       - ./data/admin:/data

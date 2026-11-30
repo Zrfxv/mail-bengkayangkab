@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from app import auth, sha512crypt, validators  # noqa: E402
 from app.audit import AuditLog  # noqa: E402
 from app.dms_store import DmsStore, StoreError, LOCKED_HASH  # noqa: E402
-from app.usage import Usage, read_maildirsize  # noqa: E402
+from app.usage import Usage, read_maildirsize, read_report  # noqa: E402
 from app.web import Lockout, Sessions  # noqa: E402
 
 try:
@@ -309,6 +309,51 @@ class UsageTest(TmpCase):
         u = Usage(self.mail, DOM)
         self.assertEqual(u.user_bytes("ani"), 1234)
         self.assertEqual(u.user_bytes("belum"), 0)
+
+    def test_unreadable_is_unknown_not_zero(self):
+        if os.geteuid() == 0:
+            self.skipTest("root mengabaikan izin berkas")
+        d = os.path.join(self.mail, DOM, "kunci", "cur")
+        os.makedirs(d)
+        with open(os.path.join(d, "m1"), "wb") as f:
+            f.write(b"x" * 10)
+        os.chmod(os.path.join(self.mail, DOM, "kunci"), 0)
+        try:
+            self.assertIsNone(Usage(self.mail, DOM).user_bytes("kunci"))
+            os.chmod(os.path.join(self.mail, DOM, "kunci"), 0o311)  # bisa dilewati, tidak bisa dibaca
+            self.assertIsNone(Usage(self.mail, DOM).user_bytes("kunci"))
+        finally:
+            os.chmod(os.path.join(self.mail, DOM, "kunci"), 0o700)
+        os.chmod(os.path.join(self.mail, DOM), 0)
+        try:
+            self.assertIsNone(Usage(self.mail, DOM).user_bytes("kunci"))
+        finally:
+            os.chmod(os.path.join(self.mail, DOM), 0o700)
+
+    def test_report_file(self):
+        rep = os.path.join(self.mail, "usage-report.tsv")
+        with open(rep, "w") as f:
+            f.write("%s/dewi\t4096\nrusak\nx/y\tabc\n" % DOM)
+        self.assertEqual(read_report(rep), {DOM + "/dewi": 4096})
+        self.assertEqual(Usage(self.mail, DOM).user_bytes("dewi"), 4096)
+        old = time.time() - 7 * 3600
+        os.utime(rep, (old, old))
+        self.assertEqual(read_report(rep), {})
+        self.assertEqual(read_report(os.path.join(self.mail, "tidak-ada")), {})
+
+    def test_background_does_not_block(self):
+        d = os.path.join(self.mail, DOM, "rani", "cur")
+        os.makedirs(d)
+        with open(os.path.join(d, "m1"), "wb") as f:
+            f.write(b"x" * 77)
+        u = Usage(self.mail, DOM, background=True)
+        first = u.user_bytes("rani")
+        self.assertIn(first, (None, 77))
+        for _ in range(100):
+            if u.user_bytes("rani") == 77:
+                break
+            time.sleep(0.05)
+        self.assertEqual(u.user_bytes("rani"), 77)
 
     def test_disk(self):
         total, used, free = Usage(self.mail, DOM).disk()
