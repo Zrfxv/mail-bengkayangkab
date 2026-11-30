@@ -648,6 +648,141 @@ class WebTest(unittest.TestCase):
         self.assertEqual(len(re.findall(r'class="secret"', body)), 1)
         self.assertIn('id="gp"', body)
 
+    def _audit_text(self):
+        return open(os.path.join(self.cfg.data_dir, "audit.log")).read()
+
+    def test_admin_manage_requires_super_and_csrf(self):
+        h = self.login("sari", HELP_PW)
+        for path, f in (("/admins/role", {"role": "superadmin"}), ("/admins/reset-password", {}),
+                        ("/admins/toggle", {"disable": "1"}), ("/admins/delete", {"confirm": "budi"})):
+            self.assertEqual(h.post(path, name="budi", **f)[0], 403)
+        self.assertEqual(self.app.admins.get("budi")["role"], "superadmin")
+        c = self.login("budi", SUPER_PW)
+        c.req("GET", "/admins")
+        for path in ("/admins/role", "/admins/reset-password", "/admins/toggle", "/admins/delete"):
+            self.assertEqual(c.req("POST", path, {"name": "sari", "role": "superadmin", "confirm": "sari"})[0], 403)
+        self.assertIsNotNone(self.app.admins.get("sari"))
+        self.assertEqual(self.app.admins.get("sari")["role"], "helpdesk")
+
+    def test_admin_page_shows_actions_and_status(self):
+        c = self.login("budi", SUPER_PW)
+        body = c.req("GET", "/admins")[2]
+        for a in ("/admins/role", "/admins/reset-password", "/admins/toggle", "/admins/delete", "/admins/reset-totp"):
+            self.assertIn('action="%s"' % a, body)
+        self.assertIn("Status", body)
+        self.assertIn("Akun Anda", body)
+
+    def test_admin_change_role(self):
+        c = self.login("budi", SUPER_PW)
+        e = self.login("sari", HELP_PW)
+        c.req("GET", "/admins")
+        st, h, _ = c.post("/admins/role", name="sari", role="superadmin")
+        self.assertIn("diubah", c.follow((st, h, ""))[2])
+        self.assertEqual(self.app.admins.get("sari")["role"], "superadmin")
+        self.assertEqual(e.req("GET", "/accounts")[1]["location"], "/login")
+        self.assertIn("ubah_peran_admin", self._audit_text())
+        c.post("/admins/role", name="sari", role="bukan")
+        self.assertEqual(self.app.admins.get("sari")["role"], "superadmin")
+        c.post("/admins/role", name="budi", role="helpdesk")      # diri sendiri
+        self.assertEqual(self.app.admins.get("budi")["role"], "superadmin")
+        c.post("/admins/role", name="sari", role="helpdesk")
+        self.assertEqual(self.app.admins.get("sari")["role"], "helpdesk")
+
+    def test_admin_reset_password_shown_once(self):
+        c = self.login("budi", SUPER_PW)
+        e = self.login("sari", HELP_PW)
+        c.req("GET", "/admins")
+        st, h, _ = c.post("/admins/reset-password", name="sari")
+        body = c.follow((st, h, ""))[2]
+        self.assertEqual(len(re.findall(r'class="secret"', body)), 1)
+        pw = re.search(r'id="gp"[^>]*>([^<]+)<', body) or re.search(r'class="secret">([^<]+)<', body)
+        pw = pw.group(1)
+        self.assertTrue(self.app.admins.verify_password("sari", pw))
+        self.assertFalse(self.app.admins.verify_password("sari", HELP_PW))
+        self.assertNotIn(pw, self._audit_text())
+        self.assertNotIn(pw, c.req("GET", "/admins")[2])
+        self.assertEqual(e.req("GET", "/accounts")[1]["location"], "/login")
+        self.assertTrue(self.app.admins.get("sari")["enrolled"])      # 2FA tidak berubah
+        self.assertIn("reset_sandi_admin", self._audit_text())
+        c.post("/admins/reset-password", name="budi")
+        self.assertTrue(self.app.admins.verify_password("budi", SUPER_PW))
+        c.post("/admins/reset-password", name="tidakada")
+
+    def test_admin_disable_enable(self):
+        c = self.login("budi", SUPER_PW)
+        e = self.login("sari", HELP_PW)
+        c.req("GET", "/admins")
+        st, h, _ = c.post("/admins/toggle", name="sari", disable="1")
+        self.assertIn("dinonaktifkan", c.follow((st, h, ""))[2])
+        self.assertEqual(e.req("GET", "/accounts")[1]["location"], "/login")
+        c2, (st, _, _) = self.login_totp("sari", HELP_PW)
+        self.assertEqual(st, 401)
+        self.assertIn("nonaktif", c.req("GET", "/admins")[2])
+        c.post("/admins/toggle", name="sari", disable="0")
+        c3, (st, _, _) = self.login_totp("sari", HELP_PW)
+        self.assertEqual(st, 303)
+        log = self._audit_text()
+        self.assertIn("nonaktifkan_admin", log)
+        self.assertIn("aktifkan_admin", log)
+        c.post("/admins/toggle", name="budi", disable="1")
+        self.assertFalse(self.app.admins.get("budi")["disabled"])
+
+    def test_admin_delete_needs_typed_name(self):
+        c = self.login("budi", SUPER_PW)
+        e = self.login("sari", HELP_PW)
+        c.req("GET", "/admins")
+        st, h, _ = c.post("/admins/delete", name="sari", confirm="salah")
+        self.assertIn("Konfirmasi tidak cocok", c.follow((st, h, ""))[2])
+        self.assertIsNotNone(self.app.admins.get("sari"))
+        st, h, _ = c.post("/admins/delete", name="sari", confirm="sari")
+        self.assertIn("dihapus", c.follow((st, h, ""))[2])
+        self.assertIsNone(self.app.admins.get("sari"))
+        self.assertEqual(e.req("GET", "/accounts")[1]["location"], "/login")
+        self.assertIn("hapus_admin", self._audit_text())
+        c.post("/admins/delete", name="budi", confirm="budi")
+        self.assertIsNotNone(self.app.admins.get("budi"))
+
+    def test_admin_delete_removes_trusted_devices(self):
+        self.app.trust.grant("sari", "uji", 0, "x")
+        self.assertEqual(len(self.app.trust.list("sari")), 1)
+        c = self.login("budi", SUPER_PW)
+        c.req("GET", "/admins")
+        c.post("/admins/delete", name="sari", confirm="sari")
+        self.assertEqual(self.app.trust.list("sari"), [])
+
+    def test_last_active_superadmin_protected(self):
+        self.app.admins.set_role("sari", "superadmin")
+        c = self.login("budi", SUPER_PW)
+        c.req("GET", "/admins")
+        c.post("/admins/toggle", name="sari", disable="1")        # sari nonaktif: budi satu-satunya aktif
+        self.assertTrue(self.app.admins.get("sari")["disabled"])
+        a = self.app.admins
+        for fn in (lambda: a.set_role("budi", "helpdesk"), lambda: a.set_disabled("budi", True), lambda: a.delete("budi")):
+            with self.assertRaises(ValueError):
+                fn()
+        self.assertEqual(a.get("budi")["role"], "superadmin")
+        # superadmin nonaktif tidak dihitung: menghapus yang aktif lain tidak diizinkan lewat web
+        a.set_disabled("sari", False)
+        a.set_disabled("budi", True)
+        with self.assertRaises(ValueError):
+            a.delete("sari")
+        with self.assertRaises(ValueError):
+            a.set_role("sari", "helpdesk")
+        a.delete("budi")      # yang dinonaktifkan boleh dihapus
+
+    def test_legacy_admins_json_without_disabled_field(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        st = auth.AdminStore(tmp)
+        st.create("lama", SUPER_PW, "superadmin")
+        d = json.load(open(st.path))
+        d["lama"].pop("disabled", None)
+        json.dump(d, open(st.path, "w"))
+        self.assertFalse(st.get("lama")["disabled"])
+        self.assertEqual(st.overview()[0]["name"], "lama")
+        self.assertFalse(st.overview()[0]["disabled"])
+        self.assertEqual(st.authenticate("lama", SUPER_PW, "")[0], "enroll")
+
     def test_no_username_enumeration_and_backoff(self):
         c = self.client()
         c.req("GET", "/login")

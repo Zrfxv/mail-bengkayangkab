@@ -367,6 +367,14 @@ html:root #layout-sidebar ul.treelist li.selected > a,
 html:root #layout-sidebar ul.listing li.selected > div > a {
   background: var(--brand-soft); color: var(--brand); font-weight: 700;
 }
+/* Daftar lain (bagian Pengaturan #sections-table, kontak #contacts-table, identitas, jawaban, filter): Elastic memakai
+   latar biru muda dan teks biru untuk baris terpilih. Disamakan dengan daftar pesan dan folder (warna lambang). */
+html:root #layout-list table.listing:not(#messagelist) tbody tr.selected td,
+html:root #layout-list ul.listing:not(.treelist) > li.selected {
+  background-color: var(--brand-soft); color: var(--brand);
+}
+html:root #layout-list table.listing:not(#messagelist) tbody tr.selected td a,
+html:root #layout-list ul.listing:not(.treelist) > li.selected a { color: inherit; }
 #layout-sidebar ul.listing li > a:before, #layout-sidebar ul.treelist li > a:before { color: var(--muted); }
 #layout-sidebar ul.listing li.selected > a:before, #layout-sidebar ul.treelist li.selected > a:before { color: var(--brand); }
 #layout-sidebar .folderlist li.mailbox.unread > a { color: var(--text); }
@@ -832,8 +840,13 @@ html.dark-mode.layout-small .popover:not(.select-menu):not(#layout-menu), html.d
 .gm-status-banner .gm-status-close:hover, .gm-status-banner .gm-status-close:focus-visible {
   background: var(--hover-bg); color: var(--text); outline: 2px solid var(--focus); outline-offset: 0;
 }
-@media (max-width: 768px) {
-  .gm-status-banner { left: 8px; right: 8px; max-width: none; bottom: 64px; }
+/* Rel menu tetap tampil sampai 481px (layout-small), jadi kartu tetap di kanan rel agar tidak menutupi tombol Keluar.
+   Di ponsel rel menjadi panel geser: kartu selebar layar dan tingginya dibatasi agar daftar pesan tetap terlihat. */
+@media (min-width: 481px) and (max-width: 768px) {
+  .gm-status-banner { left: calc(var(--rail-w, 60px) + 12px); right: 12px; max-width: none; }
+}
+@media (max-width: 480px) {
+  .gm-status-banner { left: 8px; right: 8px; max-width: none; bottom: 64px; max-height: 40vh; overflow-y: auto; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -36,13 +36,17 @@ services:
       # Permintaan antrean tahan dari panel (req/) dan laporannya (out/), lihat config/dms/holdq-worker.sh
       - ./data/holdq:/var/holdq
       - ./config/dms:/tmp/docker-mailserver
-      - ./data/certs:/certs:ro
+      # rw: loop cert-sync (config/dms/cert-sync.sh) menyalin sertifikat Caddy ke sini; caddy-data ro sebagai sumbernya
+      - ./data/certs:/certs
+      - ./data/caddy:/caddy-data:ro
+      # Backup dibaca ro hanya untuk peringatan backup kedaluwarsa (config/dms/stack-alerts.sh)
+      - ./backups:/backups:ro
       - /etc/localtime:/etc/localtime:ro
     environment:
       TZ: ${TZ:-Asia/Pontianak}
       OVERRIDE_HOSTNAME: ${MAIL_HOSTNAME}
       LOG_LEVEL: info
-      # Sertifikat disalin dari Caddy oleh scripts/sync-certs.sh
+      # Sertifikat disalin dari Caddy otomatis oleh config/dms/cert-sync.sh (tiap 10 menit); scripts/sync-certs.sh hanya untuk setup awal
       SSL_TYPE: manual
       SSL_CERT_PATH: /certs/fullchain.pem
       SSL_KEY_PATH: /certs/privkey.pem
@@ -84,6 +88,14 @@ services:
       AUTO_SUSPEND_MAX_RCPT_PER_MSG: ${AUTO_SUSPEND_MAX_RCPT_PER_MSG:-0}
       AUTO_SUSPEND_ACTION: ${AUTO_SUSPEND_ACTION:-hold}
       AUTO_SUSPEND_EXEMPT: ${AUTO_SUSPEND_EXEMPT:-}
+      # Peringatan otomatis ke ADMIN_EMAIL (config/dms/stack-alerts.sh); 0 pada ALERTS_ENABLED mematikan semuanya
+      ALERTS_ENABLED: ${ALERTS_ENABLED:-1}
+      ALERT_DISK_PERCENT: ${ALERT_DISK_PERCENT:-85}
+      ALERT_CERT_DAYS: ${ALERT_CERT_DAYS:-14}
+      ALERT_BACKUP_MAX_HOURS: ${ALERT_BACKUP_MAX_HOURS:-48}
+      ALERT_REPEAT_HOURS: ${ALERT_REPEAT_HOURS:-24}
+      MAIL_HOSTNAME: ${MAIL_HOSTNAME}
+      CADDY_TLS: ${CADDY_TLS:-internal}
       ONE_DIR: 1
       PERMIT_DOCKER: none
       SPOOF_PROTECTION: 1
@@ -207,6 +219,8 @@ services:
       - ./config/dms/holdq-worker.sh:/dms/holdq-worker.sh:ro
       - ./config/dms/autosuspend.sh:/dms/autosuspend.sh:ro
       - ./config/dms/account-status.sh:/dms/account-status.sh:ro
+      - ./config/dms/cert-sync.sh:/dms/cert-sync.sh:ro
+      - ./config/dms/stack-alerts.sh:/dms/stack-alerts.sh:ro
       - ./config/dms/dovecot.cf:/dms/dovecot.cf:ro
       - ./config/dms/postfix-main.cf:/dms/postfix-main.cf:ro
       - ./config/dms/fail2ban-jail.cf:/dms/fail2ban-jail.cf:ro
@@ -218,6 +232,8 @@ services:
       - ./data/holdq/out:/holdq/out:ro
       - ./data/mail-logs:/var/log/mail:ro
       - ./data/admin:/data
+      # Versi rilis untuk footer panel (Dockerfile berkonteks ./admin, jadi berkas ini dipasang ro)
+      - ./VERSION:/srv/VERSION:ro
     environment:
       TZ: ${TZ:-Asia/Pontianak}
       ALLOWED_DOMAIN: ${DOMAIN}

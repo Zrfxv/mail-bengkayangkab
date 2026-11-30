@@ -1,6 +1,7 @@
 # Panel admin akun email. Hanya pustaka standar Python, tanpa dependensi pip.
 # Tag dipatok ke seri minor Python dan versi Alpine (tag ada di Docker Hub, dicek November 2026).
 # Lambang (static/logo.png) sudah ada di dalam admin/app/static, tidak perlu mount tambahan.
+# Berkas VERSION di akar repositori dipasang ro ke /srv/VERSION oleh docker-compose.yml (footer panel).
 FROM python:3.12-alpine3.23
 RUN addgroup -S -g 10001 admin && adduser -S -u 10001 -G admin -H admin
 WORKDIR /srv

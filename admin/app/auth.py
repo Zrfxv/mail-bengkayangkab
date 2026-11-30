@@ -236,6 +236,7 @@ class AdminStore:
                 r["totp"] = ""               # gagal tertutup: tetap terdaftar, kode TOTP tidak pernah cocok; superadmin harus Reset 2FA
             else:
                 r["totp"] = new_totp_secret()
+        r["disabled"] = r.get("disabled") is True    # berkas lama tanpa bidang ini: aktif
         for k in ("last_step", "gen"):
             if not isinstance(r.get(k), int) or isinstance(r.get(k), bool):
                 r[k] = 0
@@ -254,6 +255,71 @@ class AdminStore:
     def get(self, name):
         with self._lock:
             return self._load().get(name)
+
+    def overview(self):
+        """Daftar admin untuk halaman Kelola admin: dict berisi name, role, enrolled, disabled, created."""
+        with self._lock:
+            return [{"name": n, "role": r["role"], "enrolled": bool(r.get("enrolled")), "disabled": bool(r.get("disabled")),
+                     "created": r.get("created") if isinstance(r.get("created"), int) else 0}
+                    for n, r in sorted(self._load().items())]
+
+    @staticmethod
+    def _active_supers(d, exclude=None):
+        return [n for n, r in d.items() if r["role"] == "superadmin" and not r.get("disabled") and n != exclude]
+
+    def set_role(self, name, role):
+        if role not in ROLES:
+            raise ValueError("Peran tidak dikenal.")
+        with self._lock:
+            d = self._load()
+            rec = d.get(name)
+            if rec is None:
+                raise ValueError("Admin tidak ditemukan.")
+            if rec["role"] == role:
+                raise ValueError("Peran admin sudah %s." % role)
+            if rec["role"] == "superadmin" and not rec.get("disabled") and not self._active_supers(d, name):
+                raise ValueError("Tidak dapat menurunkan superadmin aktif terakhir.")
+            rec["role"] = role
+            rec["gen"] = rec.get("gen", 0) + 1       # sesi lama (dengan peran lama) berhenti berlaku
+            self._save(d)
+
+    def reset_password(self, name, new):
+        """Atur kata sandi baru oleh superadmin. 2FA tetap. Sesi lama berhenti berlaku."""
+        with self._lock:
+            d = self._load()
+            rec = d.get(name)
+            if rec is None:
+                raise ValueError("Admin tidak ditemukan.")
+            err = check_password(new, name, self.domain)
+            if err:
+                raise ValueError(err)
+            rec["pw"] = hash_admin_password(new)
+            rec["pw_changed"] = int(time.time())
+            rec["gen"] = rec.get("gen", 0) + 1
+            self._save(d)
+
+    def set_disabled(self, name, disabled):
+        with self._lock:
+            d = self._load()
+            rec = d.get(name)
+            if rec is None:
+                raise ValueError("Admin tidak ditemukan.")
+            if disabled and rec["role"] == "superadmin" and not rec.get("disabled") and not self._active_supers(d, name):
+                raise ValueError("Tidak dapat menonaktifkan superadmin aktif terakhir.")
+            rec["disabled"] = bool(disabled)
+            rec["gen"] = rec.get("gen", 0) + 1
+            self._save(d)
+
+    def delete(self, name):
+        with self._lock:
+            d = self._load()
+            rec = d.get(name)
+            if rec is None:
+                raise ValueError("Admin tidak ditemukan.")
+            if rec["role"] == "superadmin" and not rec.get("disabled") and not self._active_supers(d, name):
+                raise ValueError("Tidak dapat menghapus superadmin aktif terakhir.")
+            del d[name]
+            self._save(d)
 
     def create(self, name, password, role="helpdesk"):
         if not validators.valid_admin_name(name):
@@ -287,6 +353,8 @@ class AdminStore:
             return None
         if not verify_admin_password(password, rec["pw"]):
             return None
+        if rec.get("disabled"):
+            return None                      # akun dinonaktifkan: ditolak dengan pesan umum yang sama
         if not rec.get("enrolled"):
             return self.start_enroll(name)
         if trusted and not (code or "").strip():

@@ -57,13 +57,9 @@ Rekaman CAA membatasi penerbit sertifikat. Pastikan zona induk tidak punya CAA y
 
 - Caddy memperoleh sertifikat Let's Encrypt lewat HTTP-01, sehingga port 80 dan 443 harus terbuka dari internet dan `mail.bengkayangkab.go.id` harus sudah mengarah ke server ini.
 - Sebelum itu (tahap uji), `CADDY_TLS=internal` memakai sertifikat self-signed.
-- Setelah pengalihan, isi `CADDY_TLS` dengan email admin, jalankan `docker compose up -d caddy`, lalu `scripts/sync-certs.sh`.
+- Setelah pengalihan, isi `CADDY_TLS` dengan email admin, jalankan `docker compose up -d caddy`, lalu `scripts/sync-certs.sh` sekali untuk sertifikat pertama.
 - Caddy hanya menerima TLS 1.2 dan 1.3. Postfix dan Dovecot memakai `TLS_LEVEL: modern` (TLS 1.2 minimum, cipher kuat).
-- Mailserver memakai sertifikat yang sama (disalin ke `data/certs/`). Pasang cron mingguan:
-
-```
-0 3 * * 1 /opt/mail/scripts/sync-certs.sh >> /var/log/mail-certs.log 2>&1
-```
+- Mailserver memakai sertifikat yang sama (disalin ke `data/certs/`). Sejak versi 1.0 penyalinan berjalan otomatis: `config/dms/cert-sync.sh` dijalankan dari loop di `user-patches.sh` di dalam kontainer mailserver tiap 10 menit, lalu memuat ulang Postfix dan Dovecot. Tidak perlu cron di host. Bila sertifikat tersisa kurang dari `ALERT_CERT_DAYS` hari, `config/dms/stack-alerts.sh` mengirim peringatan ke `ADMIN_EMAIL` (lihat [PEMELIHARAAN-JANGKA-PANJANG.md](PEMELIHARAAN-JANGKA-PANJANG.md#4-kedaluwarsa-sertifikat)).
 
 ## Firewall
 

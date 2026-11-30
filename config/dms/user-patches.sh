@@ -102,4 +102,21 @@ if [[ -f "$ST_SRC" ]]; then
     echo "user-patches: gagal memasang penulis status akun" >&2
   fi
 fi
+
+# Sinkronisasi sertifikat otomatis (pengganti cron scripts/sync-certs.sh): salin sertifikat Caddy ke /certs tiap 10 menit
+# dan muat ulang Postfix/Dovecot bila berubah. Peringatan disk, sertifikat, dan backup ke ADMIN_EMAIL tiap 15 menit.
+# Keduanya loop latar yang berhenti bersama kontainer, dibatasi timeout, dan tidak pernah menghentikan mailserver.
+for pair in "cert-sync:60:600" "stack-alerts:60:900"; do
+  IFS=: read -r name tmo every <<<"$pair"
+  src="/tmp/docker-mailserver/$name.sh"
+  if [[ -f "$src" ]]; then
+    if install -m 0755 -o root -g root "$src" "/usr/local/bin/$name"; then
+      setsid bash -c "sleep 20; while true; do timeout $tmo /usr/local/bin/$name || echo \"$name gagal \$(date)\" >&2; sleep $every; done" \
+        </dev/null >/dev/null 2>&1 &
+      echo "user-patches: $name berjalan tiap $every detik"
+    else
+      echo "user-patches: gagal memasang $name" >&2
+    fi
+  fi
+done
 exit 0

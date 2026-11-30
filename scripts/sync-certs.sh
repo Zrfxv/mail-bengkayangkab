@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Menyalin sertifikat hasil Caddy ke data/certs agar dipakai docker-mailserver.
-# Jalankan lewat cron mingguan (lihat docs/DNS-DAN-KEAMANAN.md).
+# Sejak 1.0 sinkronisasi berjalan otomatis di dalam kontainer mailserver (config/dms/cert-sync.sh, tiap 10 menit),
+# jadi cron tidak diperlukan. Skrip ini tetap dipakai setup.sh untuk sertifikat pertama dan untuk sinkronisasi manual.
 set -euo pipefail
 umask 077
 # shellcheck source=scripts/lib.sh
@@ -20,11 +21,16 @@ fi
 key="${crt%.crt}.key"
 mkdir -p "$ROOT_DIR/data/certs"
 changed=0
+# Salin lewat berkas sementara lalu rename agar Postfix/Dovecot tidak pernah membaca berkas setengah jadi
+put() { # put sumber nama mode
+  local tmp="$ROOT_DIR/data/certs/.$2.tmp.$$"
+  install -m "$3" "$1" "$tmp" && mv -f "$tmp" "$ROOT_DIR/data/certs/$2" || { rm -f "$tmp"; return 1; }
+}
 if ! cmp -s "$crt" "$ROOT_DIR/data/certs/fullchain.pem"; then
-  cp "$crt" "$ROOT_DIR/data/certs/fullchain.pem"; changed=1
+  put "$crt" fullchain.pem 644; changed=1
 fi
 if ! cmp -s "$key" "$ROOT_DIR/data/certs/privkey.pem"; then
-  install -m 600 "$key" "$ROOT_DIR/data/certs/privkey.pem"; changed=1
+  put "$key" privkey.pem 600; changed=1
 fi
 if (( changed )); then
   log "Sertifikat diperbarui."

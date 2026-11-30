@@ -299,7 +299,7 @@ ls
 
 Biarkan `/opt/mail` dimiliki root. **Jangan** menjalankan `chown -R adminmail:adminmail /opt/mail` (atau `chown -R` lain pada folder ini): folder `data/` memakai pemilik berbeda per layanan (panel 10001, Roundcube 33, surel 5000, sisanya root), sehingga `chown -R` merusak izinnya dan Caddy atau panel mulai menolak dengan `permission denied`. Jalankan `git` dan semua skrip repo dengan `sudo` (git sebagai root, perintah `git config --global --add safe.directory /opt/mail` cukup sekali agar git tidak menolak folder). Bila terlanjur, pulihkan dengan `sudo scripts/fix-permissions.sh` (lihat bagian 15).
 
-Ganti `<URL_REPO>` dengan alamat repositori. Semua perintah berikutnya dijalankan dari `/opt/mail` (path ini juga dipakai contoh cron di [DNS-DAN-KEAMANAN.md](DNS-DAN-KEAMANAN.md) dan [PINDAH-SERVER.md](PINDAH-SERVER.md)). Logo sudah ada di `branding/` dan tidak perlu disalin.
+Ganti `<URL_REPO>` dengan alamat repositori. Semua perintah berikutnya dijalankan dari `/opt/mail` (path ini juga dipakai contoh jadwal backup di bagian 13 dan [PINDAH-SERVER.md](PINDAH-SERVER.md)). Logo sudah ada di `branding/` dan tidak perlu disalin.
 
 ### 6.2 Buat .env
 
@@ -596,18 +596,13 @@ nano .env
 #   HSTS_MAX_AGE=300     (naikkan ke 31536000 setelah webmail terverifikasi beberapa hari)
 sudo docker compose up -d caddy
 sudo docker compose logs --tail=50 caddy      # cari "certificate obtained successfully"
-sudo scripts/sync-certs.sh
+sudo scripts/sync-certs.sh      # sekali, untuk sertifikat pertama
 sudo scripts/healthcheck.sh
 ```
 
 `sync-certs.sh` menyalin sertifikat ke `data/certs/` dan memulai ulang Postfix dan Dovecot. Dalam mode non-internal, skrip menolak menyalin sertifikat self-signed, jadi bila keluar pesan "Sertifikat Let's Encrypt ... belum ada", tunggu dan periksa log Caddy. Setelah mode Let's Encrypt, Roundcube memverifikasi sertifikat mailserver, sehingga pastikan `sync-certs.sh` berhasil.
 
-Pasang pembaruan sertifikat mingguan (perintah ini dari [DNS-DAN-KEAMANAN.md](DNS-DAN-KEAMANAN.md)):
-
-```bash
-echo '0 3 * * 1 root /opt/mail/scripts/sync-certs.sh >> /var/log/mail-certs.log 2>&1' | sudo tee /etc/cron.d/mail-certs
-sudo chmod 644 /etc/cron.d/mail-certs
-```
+Perpanjangan berikutnya tidak memerlukan cron. Sejak 1.0, `config/dms/cert-sync.sh` berjalan tiap 10 menit di dalam kontainer mailserver (dari loop `user-patches.sh`), menyalin sertifikat baru Caddy ke `/certs`, lalu memuat ulang Postfix dan Dovecot. Kontainer mailserver harus memuat mount `./data/caddy:/caddy-data:ro` dan `./data/certs:/certs` (rw) dari `docker-compose.yml` terbaru, jadi buat ulang dengan `--force-recreate` setelah `git pull` ([bagian 18](#18-memperbarui-deploy-yang-sudah-berjalan)). Peringatan sertifikat hampir habis dikirim ke `ADMIN_EMAIL` oleh `stack-alerts.sh`.
 
 Setelah stabil, ubah `HSTS_MAX_AGE=31536000` di `.env`, lalu `sudo docker compose up -d caddy`.
 
@@ -658,7 +653,7 @@ sudo systemctl enable --now mail-backup.timer
 systemctl list-timers mail-backup.timer
 ```
 
-Pilih salah satu, cron atau timer, bukan keduanya. Salin backup ke luar server secara berkala, misalnya `rsync -a /opt/mail/backups/ user@backup-host:/backup/mail/`. Uji restore pada server uji sebelum mengandalkannya. Backup di dalam container yang sama tidak melindungi dari kerusakan thin pool Proxmox (bagian 1.1), jadi salinan di luar host wajib.
+Pilih salah satu, cron atau timer, bukan keduanya. Bila backup terakhir lebih tua dari `ALERT_BACKUP_MAX_HOURS` (bawaan 48 jam), mailserver mengirim peringatan ke `ADMIN_EMAIL`, tetapi tidak membuat backup sendiri. Salin backup ke luar server secara berkala, misalnya `rsync -a /opt/mail/backups/ user@backup-host:/backup/mail/`. Uji restore pada server uji sebelum mengandalkannya. Backup di dalam container yang sama tidak melindungi dari kerusakan thin pool Proxmox (bagian 1.1), jadi salinan di luar host wajib.
 
 ---
 
@@ -778,6 +773,7 @@ nano .env
 | `MEM_ADMIN` | Batas memori kontainer, bawaan `96m` |
 | `ADMIN_UID`, `ADMIN_GID` | Pemilik proses panel dan folder `data/admin`, bawaan `10001` |
 | `DEFAULT_QUOTA_MB` | Kuota bawaan akun baru dan akun tanpa kuota sendiri (jadi `POSTFIX_MAILBOX_SIZE_LIMIT` di DMS), bawaan `50`. Jangan 0 |
+| `ALERTS_ENABLED`, `ALERT_DISK_PERCENT`, `ALERT_CERT_DAYS`, `ALERT_BACKUP_MAX_HOURS`, `ALERT_REPEAT_HOURS` | Peringatan otomatis ke `ADMIN_EMAIL`: 1, 85 persen, 14 hari, 48 jam (0 mematikan), 24 jam. Lihat [migrasi 1.0.0](#migrasi-ke-100) |
 
 Pemasangan lama yang `.env`-nya dibuat sebelum panel ada: salin blok "Panel admin" dari `.env.example` ke `.env`.
 
@@ -840,12 +836,18 @@ Untuk server yang sudah berjalan dan perlu mengambil perubahan terbaru repo (tem
 ```bash
 # [CT]
 cd /opt/mail
-git pull
+sudo git pull origin main
+sudo scripts/fix-permissions.sh                # pemilik dan izin folder data (aman diulang)
 sudo docker compose config -q                  # periksa sintaks compose dan .env
 sudo docker compose up -d --build              # bangun ulang image admin, terapkan perubahan compose
+sudo docker compose up -d --force-recreate mailserver admin   # wajib bila berkas config/dms atau mount berubah
+sudo docker compose ps
+sudo docker compose logs --tail=50 mailserver admin           # cari galat, dan baris "user-patches: cert-sync berjalan"
 sudo scripts/check-usage-report.sh             # laporan pemakaian panel: ada, segar, lengkap
 sudo scripts/healthcheck.sh
 ```
+
+Urutan ini juga dipakai untuk pembaruan ke versi 1.0.0 (lihat [catatan migrasi 1.0.0](#migrasi-ke-100)). Perubahan di server produksi dilakukan di `/opt/mail`.
 
 **Kapan perlu `--force-recreate`.** Beberapa berkas dipasang ke kontainer sebagai berkas tunggal (bind mount satu berkas, mis. `config/caddy/Caddyfile`, `config/caddy/mta-sts.txt`, `config/roundcube/custom.inc.php`, `branding/favicon.ico`, `branding/watermark.html`, dan berkas di `config/dms/`). `git pull` mengganti berkas dengan berkas baru, sedangkan kontainer yang sedang berjalan masih memegang berkas lama. Bila setelah `git pull` perubahan tidak terlihat, buat ulang kontainer yang bersangkutan:
 
@@ -862,5 +864,25 @@ Surel tidak hilang karena data ada di `data/`. Mailserver beberapa menit tidak m
 **Tema Roundcube.** Perubahan di `branding/custom.css` dan `branding/custom.js` terbaca dari mount folder, jadi cukup muat ulang browser dengan Ctrl+F5 (cache browser bisa menahan berkas lama). Bila `branding/favicon.ico` atau `watermark.html` yang diganti, buat ulang kontainer `roundcube` seperti di atas.
 
 **Pendaftaran 2FA admin.** Tanpa token pendaftaran: admin yang belum punya 2FA login dengan password dan kolom 2FA kosong, lalu mendaftar dengan QR (berlaku `ADMIN_ENROLL_MINUTES`, bawaan 15 menit). Admin yang sudah punya 2FA tidak terpengaruh, dan catatan lama yang membawa token otomatis dirapikan. Bila panel menjawab "Terjadi galat internal.", lihat `sudo docker compose logs admin` dan [MENGELOLA-AKUN.md](MENGELOLA-AKUN.md#panel-admin-tidak-bisa-masuk-terjadi-galat-internal).
+
+### Migrasi ke 1.0.0
+
+Dari versi sebelum 1.0.0 (baca juga [CHANGELOG.md](../CHANGELOG.md)):
+
+1. Jalankan urutan perintah di atas. `docker compose up -d --force-recreate mailserver admin` **wajib**, karena mailserver mendapat mount baru (`./data/caddy:/caddy-data:ro`, `./backups:/backups:ro`, dan `./data/certs:/certs` kini dapat ditulis) dan skrip baru `cert-sync.sh` dan `stack-alerts.sh` hanya dipasang saat kontainer mulai. Mailserver beberapa menit tidak melayani selama dibuat ulang.
+2. Variabel `.env` baru, semuanya opsional dan sudah ada di `.env.example`. `.env` lama tidak diubah otomatis, jadi tambahkan hanya bila ingin mengubah nilai bawaan:
+
+   | Variabel | Bawaan | Arti |
+   |---|---|---|
+   | `ALERTS_ENABLED` | `1` | `0` mematikan semua peringatan otomatis |
+   | `ALERT_DISK_PERCENT` | `85` | Peringatan bila disk data surel terpakai sebesar persen ini atau lebih |
+   | `ALERT_CERT_DAYS` | `14` | Peringatan bila sertifikat berakhir dalam hari sebanyak ini |
+   | `ALERT_BACKUP_MAX_HOURS` | `48` | Peringatan bila backup terbaru lebih tua dari jam sebanyak ini. `0` mematikan peringatan backup |
+   | `ALERT_REPEAT_HOURS` | `24` | Jeda minimal sebelum peringatan yang sama dikirim ulang |
+
+   Peringatan dikirim ke `ADMIN_EMAIL`, jadi pastikan alamat itu benar dan dapat menerima surel.
+3. Sinkronisasi sertifikat kini otomatis tiap 10 menit. Hapus cron lama bila ada: `sudo rm -f /etc/cron.d/mail-certs`.
+4. Berkas `VERSION` (isi `1.0.0`) dipasang ke kontainer admin dan versinya tampil di footer panel.
+5. Backup terjadwal tetap perlu timer atau cron di host ([bagian 13](#13-backup-terjadwal)). Stack hanya memperingatkan bila backup basi, dan tidak membuat backup sendiri.
 
 **Belum diuji.** Perintah di bagian ini ditulis dari konfigurasi repo dan belum dijalankan di server nyata.

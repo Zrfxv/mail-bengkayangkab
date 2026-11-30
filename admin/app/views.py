@@ -1,4 +1,6 @@
 """Tampilan HTML. Setiap nilai dinamis melewati e() (html.escape)."""
+import os
+import re
 import time
 from html import escape
 from urllib.parse import quote
@@ -59,6 +61,22 @@ NAV = [("/", "Ringkasan", "any"), ("/accounts", "Akun", "any"), ("/aliases", "Al
 THEME_BTN = '<button type="button" class="btn small ghost theme" data-theme-toggle aria-label="Ganti tema terang atau gelap" title="Ganti tema">Tema</button>'
 
 
+def app_version():
+    """Versi dari berkas VERSION (ADMIN_VERSION_FILE, bawaan /srv/VERSION, lalu akar repositori); "tidak diketahui" bila tidak ada."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for path in (os.environ.get("ADMIN_VERSION_FILE"), "/srv/VERSION", os.path.join(here, "..", "..", "VERSION")):
+        if not path:
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                v = f.read(64).strip()
+        except OSError:
+            continue
+        if re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,31}", v):
+            return v
+    return "tidak diketahui"
+
+
 def page(title, body, ctx, active="", actions="", center=False):
     if ctx.get("user"):
         links = "".join(
@@ -75,9 +93,11 @@ def page(title, body, ctx, active="", actions="", center=False):
     else:
         nav = '<span class="grow"></span>' + THEME_BTN
     # Laci menu: di layar sempit tombol hamburger membuka laci (app.js). Tanpa JS semua tautan tetap terlihat.
-    nav = ('<button type="button" class="navtoggle" data-nav-toggle aria-expanded="false" aria-controls="navdrawer" '
-           'aria-label="Buka menu"><span class="bars" aria-hidden="true"></span></button>'
-           '<div class="drawer" id="navdrawer" data-nav-drawer>%s</div>') % nav
+    # Sebelum masuk hanya ada tombol Tema, jadi tidak perlu laci.
+    if ctx.get("user"):
+        nav = ('<button type="button" class="navtoggle" data-nav-toggle aria-expanded="false" aria-controls="navdrawer" '
+               'aria-label="Buka menu"><span class="bars" aria-hidden="true"></span></button>'
+               '<div class="drawer" id="navdrawer" data-nav-drawer>%s</div>') % nav
     flash = ""
     for i, (kind, text, secret) in enumerate(ctx.get("flash", [])):
         sec = ""
@@ -98,8 +118,8 @@ def page(title, body, ctx, active="", actions="", center=False):
             '<img class="logo" src="/static/logo.png" alt="Lambang Kabupaten Bengkayang" width="40" height="56">'
             '<span>Panel Admin Email<small>Kabupaten Bengkayang</small></span></a>%s</div></header>'
             '<main class="container%s">%s<div class="pagehead"><h1>%s</h1>%s</div>%s</main>'
-            '<footer class="foot"><div class="container">Pemerintah Kabupaten Bengkayang. Semua tindakan admin dicatat.</div></footer>'
-            '</body></html>') % (e(title), nav, " center" if center else "", flash, e(title), actions, body)
+            '<footer class="foot"><div class="container">Pemerintah Kabupaten Bengkayang. Semua tindakan admin dicatat. <span class="ver">Versi %s</span></div></footer>'
+            '</body></html>') % (e(title), nav, " center" if center else "", flash, e(title), actions, body, e(app_version()))
 
 
 def login_page(ctx, error="", need_code=True):
@@ -455,21 +475,44 @@ def audit_page(ctx, entries):
     rows = "".join('<tr><td data-label="Waktu">%s</td><td data-label="Admin">%s</td><td data-label="IP">%s</td><td data-label="Aksi">%s</td>'
                    '<td data-label="Target">%s</td><td data-label="Hasil">%s</td></tr>' % tuple(
                        e(x.get(k, "")) for k in ("ts", "admin", "ip", "action", "target", "result")) for x in entries)
-    body = ('<table class="tbl"><thead><tr><th>Waktu</th><th>Admin</th><th>IP</th><th>Aksi</th><th>Target</th><th>Hasil</th></tr></thead><tbody>%s</tbody></table>'
+    body = ('<table class="tbl audit"><thead><tr><th>Waktu</th><th>Admin</th><th>IP</th><th>Aksi</th><th>Target</th><th>Hasil</th></tr></thead><tbody>%s</tbody></table>'
             % (rows or '<tr><td colspan="6" class="muted">Kosong.</td></tr>'))
     return page("Log audit", body, ctx, "/audit")
 
 
-def admins_page(ctx, admins):
-    rows = "".join('<tr><td data-label="Admin">%s</td><td data-label="Peran">%s</td><td data-label="2FA">%s</td><td class="act">'
-                   '<form method="post" action="/admins/reset-totp" data-confirm="Reset 2FA admin ini? Semua sesi dan kode pemulihannya dicabut.">%s<input type="hidden" name="name" value="%s">'
-                   '<button class="btn small ghost" type="submit">Reset 2FA</button></form>%s</td></tr>' % (
-                       e(n), e(r), "aktif" if en else "belum",
-                       csrf_field(ctx), e(n),
-                       (' <form method="post" action="/admins/revoke-devices" data-confirm="Cabut semua perangkat tepercaya admin ini?">%s'
-                        '<input type="hidden" name="name" value="%s"><button class="btn small ghost" type="submit">Cabut perangkat tepercaya</button></form>'
-                        % (csrf_field(ctx), e(n))) if ctx.get("trust_days") else "") for n, r, en in admins)
-    body = '<table class="tbl"><thead><tr><th>Admin</th><th>Peran</th><th>2FA</th><th></th></tr></thead><tbody>%s</tbody></table>' % rows
+def admins_page(ctx, admins, me=""):
+    def form(action, name, inner, confirm=""):
+        return ('<form method="post" action="%s"%s>%s<input type="hidden" name="name" value="%s">%s</form>'
+                % (action, (' data-confirm="%s"' % e(confirm)) if confirm else "", csrf_field(ctx), e(name), inner))
+
+    def manage(a):
+        n = a["name"]
+        if n == me:
+            return '<span class="muted">Akun Anda</span>'
+        other = "helpdesk" if a["role"] == "superadmin" else "superadmin"
+        parts = [
+            form("/admins/role", n, '<input type="hidden" name="role" value="%s"><button class="btn small ghost" type="submit">Jadikan %s</button>' % (other, other),
+                 "Ubah peran %s menjadi %s? Sesinya dicabut." % (n, other)),
+            form("/admins/reset-password", n, '<button class="btn small ghost" type="submit">Reset kata sandi</button>',
+                 "Buat kata sandi baru untuk %s? Sesi dan perangkat tepercayanya dicabut." % n),
+            form("/admins/reset-totp", n, '<button class="btn small ghost" type="submit">Reset 2FA</button>',
+                 "Reset 2FA admin ini? Semua sesi dan kode pemulihannya dicabut."),
+            form("/admins/toggle", n, '<input type="hidden" name="disable" value="%s"><button class="btn small ghost" type="submit">%s</button>'
+                 % ("0" if a["disabled"] else "1", "Aktifkan" if a["disabled"] else "Nonaktifkan"),
+                 "" if a["disabled"] else "Nonaktifkan %s? Sesinya dicabut dan tidak bisa masuk." % n),
+        ]
+        if ctx.get("trust_days"):
+            parts.append(form("/admins/revoke-devices", n, '<button class="btn small ghost" type="submit">Cabut perangkat tepercaya</button>',
+                              "Cabut semua perangkat tepercaya admin ini?"))
+        parts.append(form("/admins/delete", n, '<label class="muted">Ketik <b>%s</b> untuk menghapus<input name="confirm" required maxlength="64" autocomplete="off" autocapitalize="none"></label>'
+                          '<button class="btn small danger" type="submit">Hapus admin</button>' % e(n)))
+        return '<details class="adm-menu"><summary class="btn small">Kelola</summary><div class="adm-panel">%s</div></details>' % "".join(parts)
+
+    rows = "".join(
+        '<tr><td data-label="Admin">%s</td><td data-label="Peran">%s</td><td data-label="Status">%s</td><td data-label="2FA">%s</td><td class="act">%s</td></tr>' % (
+            e(a["name"]), e(a["role"]), "nonaktif" if a["disabled"] else "aktif", "aktif" if a["enrolled"] else "belum", manage(a))
+        for a in admins)
+    body = '<table class="tbl"><thead><tr><th>Admin</th><th>Peran</th><th>Status</th><th>2FA</th><th></th></tr></thead><tbody>%s</tbody></table>' % rows
     return page("Admin panel", body, ctx, "", actions='<a class="btn" href="/admins/new">+ Tambah admin</a>')
 
 

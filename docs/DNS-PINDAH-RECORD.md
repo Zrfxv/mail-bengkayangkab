@@ -117,17 +117,12 @@ Setelah MX dialihkan, cPanel tetap bisa menganggap domain "lokal" dan menyimpan 
    ```bash
    sudo docker compose up -d caddy
    sudo docker compose logs --tail=50 caddy     # cari "certificate obtained successfully"
-   sudo scripts/sync-certs.sh
+   sudo scripts/sync-certs.sh      # sekali, untuk sertifikat pertama
    sudo scripts/healthcheck.sh
    ```
 
    Syarat: `mail`, `admin-mail`, dan `mta-sts` sudah mengarah ke server ini, dan port 80 dan 443 terbuka dari internet.
-9. **Pembaruan sertifikat mingguan** (`scripts/sync-certs.sh` menyalin sertifikat baru ke mailserver):
-
-   ```bash
-   echo '0 3 * * 1 root /opt/mail/scripts/sync-certs.sh >> /var/log/mail-certs.log 2>&1' | sudo tee /etc/cron.d/mail-certs
-   sudo chmod 644 /etc/cron.d/mail-certs
-   ```
+9. **Pembaruan sertifikat** berjalan otomatis: `config/dms/cert-sync.sh` di dalam mailserver menyalin sertifikat baru Caddy tiap 10 menit. Tidak perlu cron. Pastikan dengan `sudo docker compose logs mailserver | grep -i cert-sync`.
 
 10. **Sinkronisasi akhir:** `scripts/migrate-imapsync.sh final`.
 11. **Verifikasi** (tabel di atas, ditambah): kirim surel ke Gmail dan balas, periksa header `spf=pass`, `dkim=pass`, `dmarc=pass`. Cek di [MXToolbox](https://mxtoolbox.com/SuperTool.aspx) (MX, SPF, DKIM dengan selector `mail`, DMARC, blacklist, reverse lookup) dan [Mail-Tester](https://www.mail-tester.com/).

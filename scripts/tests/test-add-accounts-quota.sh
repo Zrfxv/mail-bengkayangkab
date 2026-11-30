@@ -40,4 +40,15 @@ grep -qx 'siti@contoh.go.id:512M' "$DMS_QUOTAS_FILE" || fail "kuota siti hilang"
 [[ $(stat -c %a "$DMS_QUOTAS_FILE") == 644 ]] || fail "izin berkas kuota"
 # Format harus cocok dengan pembaca DMS: dua kolom dipisah titik dua
 [[ $(awk -F: 'NF != 2' "$DMS_QUOTAS_FILE" | wc -l) == 0 ]] || fail "format bukan email:<n>M"
+
+# Kunci bersama panel (flock): skrip menunggu bila kunci dipegang
+if command -v flock >/dev/null 2>&1; then
+  : >"$tmp/dms.lock"
+  ( flock 8; sleep 2 ) 8>>"$tmp/dms.lock" &
+  sleep 0.3
+  t0=$(date +%s)
+  DMS_LOCK_FILE="$tmp/dms.lock" bash "$here/scripts/add-accounts-from-csv.sh" "$tmp/b.csv" >/dev/null 2>&1
+  (( $(date +%s) - t0 >= 1 )) || fail "skrip tidak menunggu kunci panel"
+  wait
+fi
 echo "OK"
