@@ -27,10 +27,10 @@ Daftar semua perintah dan opsinya: `docker exec mailserver setup help`.
 
    ```
    email,old_password,new_password,quota_mb
-   nama@bengkayangkab.go.id,PASSWORD_LAMA,PASSWORD_BARU_MIN_10_KARAKTER,1024
+   nama@bengkayangkab.go.id,PASSWORD_LAMA,PASSWORD_BARU_MIN_10_KARAKTER,50
    ```
 
-   `old_password` hanya dipakai untuk migrasi dari cPanel. Bila bukan untuk migrasi, isi sembarang teks tanpa koma. Password baru minimal 10 karakter dan tidak boleh mengandung koma. `quota_mb` bawaan 1024 bila kosong.
+   `old_password` hanya dipakai untuk migrasi dari cPanel. Bila bukan untuk migrasi, isi sembarang teks tanpa koma. Password baru minimal 10 karakter dan tidak boleh mengandung koma. `quota_mb` bawaan 50 (MB) bila kosong. Untuk akun migrasi, isi `quota_mb` lebih besar dari ukuran kotak surel lama (lihat peringatan di bawah).
 
 2. Uji, lalu jalankan:
 
@@ -88,7 +88,11 @@ Satuan umum: `500M`, `2G`. Bila surel masuk ditolak atau imapsync berhenti denga
 
 ## 5a. Kuota bawaan, indikator di webmail, dan peringatan
 
-**Kuota bawaan.** Akun tanpa baris di `dovecot-quotas.cf` memakai `POSTFIX_MAILBOX_SIZE_LIMIT`, yang di `docker-compose.yml` diisi dari `DEFAULT_QUOTA_MB` di `.env` (bawaan 1024 MB). Tanpa pengaturan ini DMS 17 memakai batas 0, yang berarti tanpa batas, dan Dovecot tidak melaporkan kuota sama sekali. Akibatnya webmail tidak menampilkan indikator penyimpanan. Jangan mengisi `DEFAULT_QUOTA_MB=0`. Mengubah nilai ini perlu `docker compose up -d mailserver` (kontainer dibuat ulang, surel tidak hilang).
+### Peringatan kuota akun migrasi
+
+**Peringatan: kuota akun migrasi.** Kuota bawaan hanya 50 MB per pengguna. Bila kuota yang dipilih lebih kecil dari pemakaian kotak surel lama, imapsync akan kena batas kuota di tengah jalan (`NO [OVERQUOTA]`) dan surel baru yang masuk ke akun itu ditolak. Atur kuota lebih besar dari ukuran kotak surel lama SEBELUM migrasi (kolom `quota_mb` di CSV, `setup quota set`, atau halaman akun di panel). Panel menampilkan peringatan bila kuota yang dipilih lebih kecil dari pemakaian saat ini. Kuota akun yang sudah punya nilai sendiri tidak diubah oleh perubahan bawaan ini.
+
+**Kuota bawaan.** Akun tanpa baris di `dovecot-quotas.cf` memakai `POSTFIX_MAILBOX_SIZE_LIMIT`, yang di `docker-compose.yml` diisi dari `DEFAULT_QUOTA_MB` di `.env` (bawaan 50 MB per pengguna). Tanpa pengaturan ini DMS 17 memakai batas 0, yang berarti tanpa batas, dan Dovecot tidak melaporkan kuota sama sekali. Akibatnya webmail tidak menampilkan indikator penyimpanan. Jangan mengisi `DEFAULT_QUOTA_MB=0`. Mengubah nilai ini perlu `docker compose up -d mailserver` (kontainer dibuat ulang, surel tidak hilang).
 
 **Akun lama yang sudah ada.** Akun yang dibuat sebelum pengaturan ini ikut memakai kuota bawaan setelah mailserver dibuat ulang. Untuk memberi kuota sendiri, pakai panel (**Ubah kuota**) atau CLI. Satu kali jalan untuk semua akun yang belum punya baris kuota, misalnya 2 GB:
 

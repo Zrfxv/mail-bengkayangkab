@@ -73,7 +73,7 @@ services:
       # Kuota bawaan akun yang tidak punya baris di dovecot-quotas.cf. DMS memakai nilai ini dalam byte dan
       # membaginya dengan 1.000.000 menjadi ukuran "M" (quota_storage_size). Nilai 0 berarti tanpa batas,
       # dan Dovecot tidak melaporkan kuota sama sekali, sehingga webmail tidak menampilkan indikator.
-      POSTFIX_MAILBOX_SIZE_LIMIT: "${DEFAULT_QUOTA_MB:-1024}000000"
+      POSTFIX_MAILBOX_SIZE_LIMIT: "${DEFAULT_QUOTA_MB:-50}000000"
       POSTMASTER_ADDRESS: ${ADMIN_EMAIL}
       ONE_DIR: 1
       PERMIT_DOCKER: none
@@ -207,7 +207,7 @@ services:
     environment:
       TZ: ${TZ:-Asia/Pontianak}
       ALLOWED_DOMAIN: ${DOMAIN}
-      DEFAULT_QUOTA_MB: ${DEFAULT_QUOTA_MB:-1024}
+      DEFAULT_QUOTA_MB: ${DEFAULT_QUOTA_MB:-50}
       ADMIN_DMS_DIR: /dms
       ADMIN_MAIL_DIR: /var/mail
       ADMIN_USAGE_REPORT: /var/usage/usage-report.tsv

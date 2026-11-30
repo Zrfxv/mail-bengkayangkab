@@ -274,7 +274,8 @@ def new_account_page(ctx, domain, default_quota, form=None):
     body = ('<form method="post" action="/accounts/new" class="card narrow">%s'
             '<label>Nama email<span class="inline"><input name="local" value="%s" required maxlength="64" autocapitalize="none" pattern="[a-z0-9._-]+">'
             '<span class="suffix">@%s</span></span></label>'
-            '<label>Kuota (MB)<input name="quota_mb" type="number" min="10" max="102400" value="%s" required></label>%s'
+            '<label>Kuota (MB)<input name="quota_mb" type="number" min="10" max="102400" value="%s" required></label>'
+            '<p class="muted">Bawaan 50 MB per pengguna. Untuk akun yang akan menerima migrasi, isi lebih besar dari ukuran kotak surel lama, bila tidak imapsync kena batas kuota dan surel baru ditolak.</p>%s'
             '<button class="btn" type="submit">Buat akun</button></form>') % (
         csrf_field(ctx), e(form.get("local", "")), e(domain), e(form.get("quota_mb", default_quota)), _pw_fields())
     return page("Tambah akun", body, ctx, "/accounts")
@@ -283,6 +284,10 @@ def new_account_page(ctx, domain, default_quota, form=None):
 def fmt_mb(n):
     """Byte sebagai MB dengan 2 desimal, misalnya 71,57 MB."""
     return num((n or 0) / 1048576.0) + " MB"
+
+
+QUOTA_LOW_WARN = ("Kuota yang dipilih lebih kecil dari pemakaian saat ini. Kotak surel hasil migrasi yang lebih besar dari kuota akan kena batas kuota "
+                  "saat imapsync dan surel baru ke akun ini ditolak. Atur kuota lebih tinggi sebelum migrasi.")
 
 
 def _quota_fields(quota):
@@ -362,12 +367,17 @@ def account_page(ctx, a):
     out_store = '<section class="card" aria-labelledby="h-simpan"><h2 id="h-simpan">Penyimpanan</h2>%s%s' % (usage, meter)
     if sup:
         val, opts = _quota_fields(a["quota"])
-        out_store += ('<form method="post" action="/account/quota" data-quota-form>%s<input type="hidden" name="email" value="%s">'
+        used_mb = (a["used"] or 0) / 1048576.0
+        used_attr = ' data-used-mb="%s"' % ("%.2f" % used_mb)
+        low = bool(a["quota"]) and used_mb > a["quota"]
+        out_store += ('<form method="post" action="/account/quota" data-quota-form%s>%s<input type="hidden" name="email" value="%s">'
                       '<label for="qv">Kuota yang dialokasikan</label>'
                       '<div class="pwrow"><input id="qv" name="quota_mb" type="number" min="1" max="102400" value="%s" inputmode="numeric" data-quota-num>'
                       '<select name="quota_unit" aria-label="Satuan kuota" data-quota-unit>%s</select></div>'
-                      '<p class="muted">Pilih Tanpa batas untuk menghapus batas kuota. Pemakaian tidak terbatas bisa memenuhi disk server.</p>'
-                      '<button class="btn" type="submit">Simpan kuota</button></form>') % (csrf_field(ctx), em, e(val), opts)
+                      '<p class="muted">Pemakaian saat ini: %s. Pilih Tanpa batas untuk menghapus batas kuota. Pemakaian tidak terbatas bisa memenuhi disk server.</p>'
+                      '<p class="flash err" role="alert" data-quota-warn%s>%s</p>'
+                      '<button class="btn" type="submit">Simpan kuota</button></form>') % (
+            used_attr, csrf_field(ctx), em, e(val), opts, e(fmt_mb(a["used"])), "" if low else " hidden", QUOTA_LOW_WARN)
     else:
         out_store += '<p class="muted">Kuota dialokasikan: %s. Hanya superadmin yang dapat mengubahnya.</p>' % e(fmt_quota(a["quota"]))
     out += out_store + "</section>"

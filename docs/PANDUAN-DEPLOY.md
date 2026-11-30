@@ -414,11 +414,11 @@ Format (baris pertama header, tanpa koma di dalam password):
 ```
 email,old_password,new_password,quota_mb
 postmaster@bengkayangkab.go.id,PASSWORD_LAMA,PASSWORD_BARU_MIN_10_KARAKTER,2048
-nama@bengkayangkab.go.id,PASSWORD_LAMA,PASSWORD_BARU_MIN_10_KARAKTER,1024
+nama@bengkayangkab.go.id,PASSWORD_LAMA,PASSWORD_BARU_MIN_10_KARAKTER,50
 ```
 
 - `old_password` dipakai imapsync untuk menarik surel dari cPanel (bagian 12). Bila belum migrasi, isi sembarang.
-- `new_password` minimal 10 karakter, dan `quota_mb` angka (bawaan 1024 bila kosong).
+- `new_password` minimal 10 karakter, dan `quota_mb` angka (bawaan 50 bila kosong; isi lebih besar untuk kotak surel migrasi yang melebihi 50 MB).
 - Masukkan juga akun `ADMIN_EMAIL` agar postmaster dan laporan DMARC dapat diterima.
 
 ```bash
@@ -777,7 +777,7 @@ nano .env
 | `ADMIN_SESSION_IDLE_MIN`, `ADMIN_SESSION_MAX_HOURS`, `ADMIN_ENROLL_MINUTES` | Batas sesi diam (20 menit), sesi total (8 jam), dan masa pendaftaran 2FA yang belum selesai (15 menit) |
 | `MEM_ADMIN` | Batas memori kontainer, bawaan `96m` |
 | `ADMIN_UID`, `ADMIN_GID` | Pemilik proses panel dan folder `data/admin`, bawaan `10001` |
-| `DEFAULT_QUOTA_MB` | Kuota bawaan akun baru dan akun tanpa kuota sendiri (jadi `POSTFIX_MAILBOX_SIZE_LIMIT` di DMS), bawaan `1024`. Jangan 0 |
+| `DEFAULT_QUOTA_MB` | Kuota bawaan akun baru dan akun tanpa kuota sendiri (jadi `POSTFIX_MAILBOX_SIZE_LIMIT` di DMS), bawaan `50`. Jangan 0 |
 
 Pemasangan lama yang `.env`-nya dibuat sebelum panel ada: salin blok "Panel admin" dari `.env.example` ke `.env`.
 

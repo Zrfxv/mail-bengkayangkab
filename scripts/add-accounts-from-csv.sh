@@ -11,7 +11,8 @@
 # Kuota ditulis ke config/dms/dovecot-quotas.cf sebagai "email:<n>M", format yang sama dengan
 # "setup quota set" dan panel admin, tanpa memanggil docker.
 # Lokasi berkas dapat diganti lewat DMS_ACCOUNTS_FILE dan DMS_QUOTAS_FILE (dipakai untuk pengujian).
-# quota_mb kosong memakai DEFAULT_QUOTA_MB dari .env (bawaan 1024).
+# quota_mb kosong memakai DEFAULT_QUOTA_MB dari .env (bawaan 50).
+# Kotak surel yang dimigrasi dan lebih besar dari kuota akan kena batas kuota saat imapsync, jadi isi quota_mb lebih besar.
 set -euo pipefail
 umask 077
 # shellcheck source=scripts/lib.sh
@@ -32,7 +33,7 @@ default_quota=${DEFAULT_QUOTA_MB:-}
 if [[ -z "$default_quota" && -f "$ROOT_DIR/.env" ]]; then
   default_quota=$(sed -n 's/^DEFAULT_QUOTA_MB=//p' "$ROOT_DIR/.env" | tail -n1 | tr -d "\"'\r ")
 fi
-default_quota=${default_quota:-1024}
+default_quota=${default_quota:-50}
 [[ "$default_quota" =~ ^[0-9]+$ ]] || { echo "DEFAULT_QUOTA_MB tidak valid: $default_quota" >&2; exit 1; }
 
 if (( ! dry )); then

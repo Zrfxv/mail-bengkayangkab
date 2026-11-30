@@ -29,12 +29,12 @@ Dari total 2 GB, hanya akun yang masih dipakai yang dipindahkan. Salin `migratio
 
 ```
 email,old_password,new_password,quota_mb
-nama@bengkayangkab.go.id,PASSWORD_LAMA,PASSWORD_BARU,1024
+nama@bengkayangkab.go.id,PASSWORD_LAMA,PASSWORD_BARU,50
 ```
 
 - `old_password`: password akun di cPanel. Jika tidak diketahui, reset dari cPanel. `migrate-imapsync.sh` hanya mendukung login biasa dan tidak memakai master user atau impersonasi (lihat [MIGRASI-IMAPSYNC-LANGKAH.md](MIGRASI-IMAPSYNC-LANGKAH.md#8-password-cpanel-tidak-diketahui)).
 - `new_password`: password di server baru (boleh sama). Password tidak boleh mengandung koma (baris dengan kolom lebih dari empat ditolak) dan minimal 10 karakter. `add-accounts-from-csv.sh` membuat hash di host lewat stdin (`openssl passwd -6 -stdin`) lalu menulisnya ke `config/dms/postfix-accounts.cf`, sehingga password tidak muncul di daftar proses. Pastikan paket `openssl` terpasang.
-- `quota_mb`: kuota akun baru.
+- `quota_mb`: kuota akun baru (bawaan 50 MB bila kosong). Untuk akun migrasi, isi lebih besar dari ukuran kotak surel lama. Lihat peringatan kuota di [MENGELOLA-AKUN.md](MENGELOLA-AKUN.md#peringatan-kuota-akun-migrasi).
 - Ukuran tiap akun dapat dilihat di cPanel (Email Disk Usage). Akun yang tidak dipakai cukup tidak dimasukkan ke CSV.
 
 File ini berisi password. Setelah migrasi selesai, hapus: `shred -u migration/accounts.csv`.

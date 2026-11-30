@@ -20,7 +20,7 @@ class Config:
     data_dir: str = "/data"
     usage_report: str = "/var/usage/usage-report.tsv"
     domain: str = "bengkayangkab.go.id"
-    default_quota_mb: int = 1024
+    default_quota_mb: int = 50
     bind: str = "0.0.0.0"
     port: int = 8080
     trusted_proxy: str = "172.28.0.0/24"

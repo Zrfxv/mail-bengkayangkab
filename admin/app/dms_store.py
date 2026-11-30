@@ -39,7 +39,7 @@ class StoreError(Exception):
 
 
 class DmsStore:
-    def __init__(self, dms_dir, data_dir, domain, default_quota_mb=1024):
+    def __init__(self, dms_dir, data_dir, domain, default_quota_mb=50):
         self.dms_dir = dms_dir
         self.data_dir = data_dir
         self.domain = domain

@@ -263,6 +263,9 @@ class WebTest(unittest.TestCase):
         st, _, body = c.req("GET", "/")
         self.assertEqual(st, 200)
         self.assertIn("Penyimpanan server", body)
+        body = c.req("GET", "/accounts/new")[2]
+        self.assertIn('name="quota_mb" type="number" min="10" max="102400" value="50"', body)
+        self.assertIn("imapsync", body)
         # tambah akun dengan sandi acak
         st, h, _ = c.post("/accounts/new", local="siti.a", quota_mb="2048", generate="1", password="")
         self.assertEqual(st, 303)
@@ -301,6 +304,14 @@ class WebTest(unittest.TestCase):
         c.req("GET", "/account?email=siti.a@" + DOM)
         self.assertEqual(c.post("/account/quota", email="siti.a@" + DOM, quota_mb="4096")[0], 303)
         self.assertIn("siti.a@%s:4096M" % DOM, open(os.path.join(self.cfg.dms_dir, "dovecot-quotas.cf")).read())
+        # peringatan kuota < pemakaian: pemakaian 1,7 GB (maildirsize), kuota 4096 MB tidak memicu, 1024 MB memicu di server
+        body = c.req("GET", "/account?email=siti.a@" + DOM)[2]
+        self.assertIn('data-used-mb="1716.61"', body)
+        self.assertIn("data-quota-warn hidden", body)
+        c.post("/account/quota", email="siti.a@" + DOM, quota_mb="1024")
+        body = c.req("GET", "/account?email=siti.a@" + DOM)[2]
+        self.assertIn("data-quota-warn>", body)
+        self.assertIn("imapsync", body)
         # reset sandi ketik sendiri, lemah ditolak
         before = open(os.path.join(self.cfg.dms_dir, "postfix-accounts.cf")).read()
         c.post("/account/password", email="siti.a@" + DOM, password="lemah")

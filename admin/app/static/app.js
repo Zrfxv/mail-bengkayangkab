@@ -97,13 +97,31 @@
       }).then(function () { t.disabled = false; });
     }
   });
+  function quotaBelowUsage(value, unit, usedMb) {
+    if (unit === "unlimited") { return false; }
+    var v = parseFloat(value);
+    if (!isFinite(v) || v <= 0 || !isFinite(usedMb)) { return false; }
+    return (unit === "gb" ? v * 1024 : v) < usedMb;
+  }
+  window.__panelQuota = { quotaBelowUsage: quotaBelowUsage };
   function syncQuota(sel) {
     var form = sel.closest("[data-quota-form]");
     var num = form && form.querySelector("[data-quota-num]");
     if (num) { num.disabled = sel.value === "unlimited"; }
+    var warn = form && form.querySelector("[data-quota-warn]");
+    if (warn && num) {
+      warn.hidden = !quotaBelowUsage(num.value, sel.value, parseFloat(form.getAttribute("data-used-mb")));
+    }
   }
   document.addEventListener("change", function (ev) {
     if (ev.target.matches("[data-quota-unit]")) { syncQuota(ev.target); }
+  });
+  document.addEventListener("input", function (ev) {
+    if (ev.target.matches("[data-quota-num]")) {
+      var form = ev.target.closest("[data-quota-form]");
+      var sel = form && form.querySelector("[data-quota-unit]");
+      if (sel) { syncQuota(sel); }
+    }
   });
   Array.prototype.forEach.call(document.querySelectorAll("[data-quota-unit]"), syncQuota);
 })();

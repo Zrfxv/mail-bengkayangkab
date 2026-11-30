@@ -720,6 +720,14 @@ class AuditPruneTest(TmpCase):
         lines = [x for x in rd(a.path).splitlines() if x]
         self.assertEqual(len(lines), len(written))
 
+    def test_default_quota_is_50_mb(self):
+        self.assertEqual(Config().default_quota_mb, 50)
+        self.assertEqual(Config.from_env({}).default_quota_mb, 50)
+        self.assertEqual(Config.from_env({"DEFAULT_QUOTA_MB": "200"}).default_quota_mb, 200)
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.assertEqual(DmsStore(tmp, tmp, DOM).default_quota_mb, 50)
+
     def test_default_retention_and_env(self):
         self.assertEqual(Config().audit_retention_days, 365)
         self.assertEqual(Config.from_env({}).audit_retention_days, 365)
