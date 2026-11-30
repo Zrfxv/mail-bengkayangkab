@@ -35,6 +35,11 @@ services:
       - ./data/usage:/var/usage
       # Permintaan antrean tahan dari panel (req/) dan laporannya (out/), lihat config/dms/holdq-worker.sh
       - ./data/holdq:/var/holdq
+      # Arsip dan pembersihan kotak surel akun terhapus (config/dms/mailops-worker.sh). state/ dan archive/ hanya root,
+      # tidak dipasang ke panel. pensiun/ (status.tsv dari panel) dibaca ro oleh ringkasan bulanan.
+      - ./data/mailops:/var/mailops
+      - ./data/archive:/var/archive
+      - ./data/pensiun:/var/pensiun:ro
       - ./config/dms:/tmp/docker-mailserver
       # rw: loop cert-sync (config/dms/cert-sync.sh) menyalin sertifikat Caddy ke sini; caddy-data ro sebagai sumbernya
       - ./data/certs:/certs
@@ -90,6 +95,16 @@ services:
       AUTO_SUSPEND_EXEMPT: ${AUTO_SUSPEND_EXEMPT:-}
       # Pengumpul login terakhir untuk filter Tidak aktif di panel (config/dms/lastlogin-report.sh); 0 mematikan
       LASTLOGIN_COLLECT: ${LASTLOGIN_COLLECT:-1}
+      # Pembersihan kotak surel akun terhapus (config/dms/mailops-worker.sh). Satu-satunya domain yang diterima pekerja
+      MAILOPS_DOMAIN: ${DOMAIN}
+      MAILBOX_PURGE_ENABLED: ${MAILBOX_PURGE_ENABLED:-1}
+      MAILBOX_PURGE_GRACE_DAYS: ${MAILBOX_PURGE_GRACE_DAYS:-30}
+      ARCHIVE_ENCRYPTION: ${ARCHIVE_ENCRYPTION:-auto}
+      BACKUP_AGE_RECIPIENT: ${BACKUP_AGE_RECIPIENT:-}
+      BACKUP_GPG_RECIPIENT: ${BACKUP_GPG_RECIPIENT:-}
+      # Ringkasan bulanan pensiun ke ADMIN_EMAIL (config/dms/pensiun-digest.sh)
+      PENSIUN_DIGEST_ENABLED: ${PENSIUN_DIGEST_ENABLED:-1}
+      PENSIUN_DIGEST_DAY: ${PENSIUN_DIGEST_DAY:-1}
       # Peringatan otomatis ke ADMIN_EMAIL (config/dms/stack-alerts.sh); 0 pada ALERTS_ENABLED mematikan semuanya
       ALERTS_ENABLED: ${ALERTS_ENABLED:-1}
       ALERT_DISK_PERCENT: ${ALERT_DISK_PERCENT:-85}
@@ -220,6 +235,7 @@ services:
       - ./config/dms/usage-report.sh:/dms/usage-report.sh:ro
       - ./config/dms/lastlogin-report.sh:/dms/lastlogin-report.sh:ro
       - ./config/dms/holdq-worker.sh:/dms/holdq-worker.sh:ro
+      - ./config/dms/mailops-worker.sh:/dms/mailops-worker.sh:ro
       - ./config/dms/autosuspend.sh:/dms/autosuspend.sh:ro
       - ./config/dms/account-status.sh:/dms/account-status.sh:ro
       - ./config/dms/cert-sync.sh:/dms/cert-sync.sh:ro
@@ -233,6 +249,12 @@ services:
       # Antrean tahan: panel hanya menulis permintaan (req, rw) dan membaca laporan (out, ro)
       - ./data/holdq/req:/holdq/req
       - ./data/holdq/out:/holdq/out:ro
+      # Arsip dan pembersihan kotak surel: panel hanya menulis permintaan (req, rw) dan membaca laporan (out, ro).
+      # data/archive dan data/mailops/state TIDAK dipasang ke panel.
+      - ./data/mailops/req:/mailops/req
+      - ./data/mailops/out:/mailops/out:ro
+      # Status pensiun untuk ringkasan bulanan (status.tsv) dan berkas impor/ekspor, tanpa NIP dan tanggal lahir
+      - ./data/pensiun:/pensiun
       - ./data/mail-logs:/var/log/mail:ro
       - ./data/admin:/data
       # Versi rilis untuk footer panel (Dockerfile berkonteks ./admin, jadi berkas ini dipasang ro)
@@ -247,6 +269,13 @@ services:
       ADMIN_LASTLOGIN_FILE: /var/usage/last-login.tsv
       INACTIVE_DAYS: ${INACTIVE_DAYS:-180}
       ADMIN_HOLDQ_DIR: /holdq
+      ADMIN_MAILOPS_DIR: /mailops
+      ADMIN_PENSIUN_DIR: /pensiun
+      MAILBOX_PURGE_ENABLED: ${MAILBOX_PURGE_ENABLED:-1}
+      MAILBOX_PURGE_GRACE_DAYS: ${MAILBOX_PURGE_GRACE_DAYS:-30}
+      PENSIUN_WARN_MONTHS: ${PENSIUN_WARN_MONTHS:-3}
+      PENSIUN_CONTRACT_WARN_DAYS: ${PENSIUN_CONTRACT_WARN_DAYS:-60}
+      PENSIUN_CONVENTION: ${PENSIUN_CONVENTION:-akhir_bulan}
       # Penangguhan otomatis: panel menerapkan kejadian dari mailserver dan menampilkan batasnya
       AUTO_SUSPEND_ENABLED: ${AUTO_SUSPEND_ENABLED:-1}
       AUTO_SUSPEND_PER_HOUR: ${AUTO_SUSPEND_PER_HOUR:-100}

@@ -31,6 +31,13 @@ grep -q 'data/mail-state' "$tmp/log" && fail "mail-state tidak boleh disentuh"
 grep -qx 'chown 10001:10001 data/holdq/req' "$tmp/log" || fail "data/holdq/req harus milik panel"
 grep -qx 'chown root:root data/holdq data/holdq/out data/holdq/status' "$tmp/log" || fail "data/holdq dan out harus root"
 [[ $(stat -c %a "$tmp/repo/data/holdq/req") == 755 ]] || fail "data/holdq/req harus 755"
+grep -qx 'chown 10001:10001 data/mailops/req data/pensiun' "$tmp/log" || fail "data/mailops/req dan data/pensiun harus milik panel"
+grep -qx 'chown root:root data/mailops data/mailops/out data/mailops/state data/archive' "$tmp/log" || fail "mailops, out, state, archive harus root"
+[[ $(stat -c %a "$tmp/repo/data/mailops/req") == 755 ]] || fail "data/mailops/req harus 755"
+[[ $(stat -c %a "$tmp/repo/data/mailops/out") == 755 ]] || fail "data/mailops/out harus 755"
+[[ $(stat -c %a "$tmp/repo/data/pensiun") == 755 ]] || fail "data/pensiun harus 755"
+[[ $(stat -c %a "$tmp/repo/data/mailops/state") == 700 ]] || fail "data/mailops/state harus 700"
+[[ $(stat -c %a "$tmp/repo/data/archive") == 700 ]] || fail "data/archive harus 700"
 
 # UID dari lingkungan dipakai; idempoten
 : > "$tmp/log"

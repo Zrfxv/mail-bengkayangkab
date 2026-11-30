@@ -60,7 +60,7 @@ if (( fresh_env )) && (( mem_mb >= 3500 )); then
 fi
 load_env
 
-mkdir -p data/{mail-data,mail-state,mail-logs,usage,holdq/req,holdq/out,holdq/status,certs,caddy,roundcube/db} backups migration/logs
+mkdir -p data/{mail-data,mail-state,mail-logs,usage,holdq/req,holdq/out,holdq/status,mailops/req,mailops/out,mailops/state,archive,pensiun,certs,caddy,roundcube/db} backups migration/logs
 # Pemilik dan izin semua folder data (rekursif, idempoten): lihat scripts/fix-permissions.sh
 "$ROOT_DIR/scripts/fix-permissions.sh" || die "Gagal mengatur izin data (jalankan dengan sudo)."
 

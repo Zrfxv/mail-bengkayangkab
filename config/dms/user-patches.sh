@@ -89,6 +89,26 @@ if [[ -f "$HOLD_SRC" ]]; then
   fi
 fi
 
+# Arsip dan pembersihan kotak surel akun yang sudah dihapus (config/dms/mailops-worker.sh): panel menaruh permintaan di
+# /var/mailops/req (host: data/mailops), loop intake memprosesnya dengan daftar aksi tetap, loop process (satu-satunya
+# yang mengarsipkan dan menghapus, dikunci flock) bekerja per 60 detik. /var/mailops/state dan /var/archive hanya root (700)
+# dan tidak dipasang ke kontainer lain. MAILBOX_PURGE_ENABLED=0: pekerja tetap jalan tetapi tidak pernah menghapus data.
+MO_SRC=/tmp/docker-mailserver/mailops-worker.sh
+MO_DST=/usr/local/bin/mailops-worker
+if [[ -f "$MO_SRC" ]]; then
+  if install -m 0755 -o root -g root "$MO_SRC" "$MO_DST" \
+    && mkdir -p /var/mailops/req /var/mailops/out /var/mailops/state/jobs /var/archive \
+    && chmod 700 /var/mailops/state /var/mailops/state/jobs /var/archive; then
+    setsid bash -c 'while sleep 5; do timeout 30 /usr/local/bin/mailops-worker intake || echo "mailops-worker intake gagal $(date)" >&2; done' \
+      </dev/null >/dev/null 2>&1 &
+    setsid bash -c 'sleep 45; while true; do flock -n /var/mailops/state/.lock timeout 7200 /usr/local/bin/mailops-worker process || echo "mailops-worker process gagal atau sedang berjalan $(date)" >&2; sleep 60; done' \
+      </dev/null >/dev/null 2>&1 &
+    echo "user-patches: pekerja arsip dan pembersihan kotak surel berjalan (pembersihan ${MAILBOX_PURGE_ENABLED:-1}, tenggang ${MAILBOX_PURGE_GRACE_DAYS:-30} hari)"
+  else
+    echo "user-patches: gagal memasang pekerja arsip dan pembersihan kotak surel" >&2
+  fi
+fi
+
 # Penangguhan otomatis akun yang mengirim tidak wajar (docs/AKUN-SPAM.md). Loop ini hanya MENDETEKSI dan menulis
 # kejadian ke /var/holdq/out; panel admin yang menerapkannya ke postfix-send-access.cf (penulis tunggal, lihat autosuspend.sh).
 AS_SRC=/tmp/docker-mailserver/autosuspend.sh
