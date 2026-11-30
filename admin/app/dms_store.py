@@ -22,6 +22,9 @@ from . import validators
 from .fsutil import atomic_write
 
 LOCKED_HASH = "{SHA512-CRYPT}!DISABLED"
+# Pertahanan berlapis: hash disisipkan ke baris berkas akun DMS, jadi hanya {SHA512-CRYPT} dengan karakter hash (atau penanda
+# terkunci) yang diterima. Baris baru atau "|" di dalam hash akan menyuntikkan akun lain.
+_HASH_RE = re.compile(r"\{SHA512-CRYPT\}[A-Za-z0-9./$!]{1,200}", re.ASCII)
 UNLIMITED = 0
 SEND_STATES = ("allow", "suspend", "hold")
 RECEIVE_STATES = ("allow", "suspend")
@@ -115,8 +118,14 @@ class DmsStore:
     def has_account(self, email):
         return any(e == email for e, _ in self.list_accounts())
 
+    @staticmethod
+    def _check_hash(pwhash):
+        if not isinstance(pwhash, str) or not _HASH_RE.fullmatch(pwhash):
+            raise StoreError("Format hash kata sandi tidak valid.")
+
     def add_account(self, email, pwhash, quota_mb):
         self._check_email(email)
+        self._check_hash(pwhash)
         with self._locked():
             lines = self._read(self.accounts_path)
             if any((self._parse_account(l) or ("",))[0] == email for l in lines):
@@ -127,6 +136,7 @@ class DmsStore:
 
     def set_password(self, email, pwhash):
         self._check_email(email)
+        self._check_hash(pwhash)
         with self._locked():
             lines = self._read(self.accounts_path)
             idx = self._find(lines, email)

@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -749,3 +750,64 @@ class AuditPruneTest(TmpCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Hardening10Test(TmpCase):
+    def test_audit_write_failure_does_not_raise(self):
+        import io
+        from contextlib import redirect_stderr
+        a = AuditLog(self.data)
+        a.log("budi", "superadmin", "1.2.3.4", "login")
+        err = io.StringIO()
+        with mock.patch("app.audit.os.open", side_effect=OSError(28, "No space left")), redirect_stderr(err):
+            a.log("budi", "superadmin", "1.2.3.4", "delete_account", "x@" + DOM)
+        self.assertIn("delete_account", err.getvalue())
+        self.assertNotIn("password", err.getvalue())
+        self.assertEqual(len(a.tail()), 1)
+
+    def test_store_rejects_injected_hash(self):
+        st = DmsStore(self.dms, self.data, DOM)
+        evil = "{SHA512-CRYPT}$6$abc$" + "A" * 86 + "\nroot@" + DOM + "|{SHA512-CRYPT}x"
+        for bad in (evil, "x|y", "", None, "{SHA512-CRYPT}ab cd", "{SHA512-CRYPT}"):
+            with self.assertRaises(StoreError):
+                st.add_account("a@" + DOM, bad, 50)
+        st.add_account("a@" + DOM, sha512crypt.hash_password("Kuda-Biru-Lari-77"), 50)
+        with self.assertRaises(StoreError):
+            st.set_password("a@" + DOM, evil)
+        self.assertEqual([e for e, _ in st.list_accounts()], ["a@" + DOM])
+
+    def test_server_limits_concurrent_connections(self):
+        import socket
+        import threading
+        from app.web import LimitedServer
+        from http.server import BaseHTTPRequestHandler
+
+        class H(BaseHTTPRequestHandler):
+            timeout = 5
+            def do_GET(self):
+                self.send_response(200); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"ok")
+        LimitedServer.max_connections = 2
+        self.addCleanup(setattr, LimitedServer, "max_connections", 40)
+        srv = LimitedServer(("127.0.0.1", 0), H)
+        srv.daemon_threads = True
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        port = srv.server_address[1]
+        hold = [socket.create_connection(("127.0.0.1", port)) for _ in range(2)]   # dua sambungan diam menahan slot
+        for h in hold:
+            self.addCleanup(h.close)
+        import time
+        time.sleep(0.3)
+        c = socket.create_connection(("127.0.0.1", port))
+        self.addCleanup(c.close)
+        c.settimeout(3)
+        c.sendall(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+        self.assertEqual(c.recv(100), b"")   # ditutup tanpa jawaban
+        hold[0].close()
+        time.sleep(0.5)                       # slot kembali setelah klien pertama putus
+        c2 = socket.create_connection(("127.0.0.1", port))
+        self.addCleanup(c2.close)
+        c2.settimeout(3)
+        c2.sendall(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+        self.assertTrue(c2.recv(100).startswith(b"HTTP/1.0 200"))

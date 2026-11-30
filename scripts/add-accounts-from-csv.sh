@@ -42,6 +42,22 @@ if (( ! dry )); then
   touch "$accounts_file" "$quotas_file"
 fi
 
+# Panel admin memegang kunci flock data/admin/.dms.lock saat menulis berkas yang sama. Skrip ini memakai kunci itu
+# juga (hanya bila berkasnya SUDAH ada: dibuat root, berkas baru tidak bisa dibuka panel UID 10001), agar penulisan
+# bersamaan tidak saling menimpa. Lokasi dapat diganti lewat DMS_LOCK_FILE (uji).
+lock_file=${DMS_LOCK_FILE:-$ROOT_DIR/data/admin/.dms.lock}
+with_lock() { # with_lock fungsi args...
+  if [[ -f "$lock_file" ]] && command -v flock >/dev/null 2>&1; then
+    local rc=0
+    exec 9<>"$lock_file"
+    flock -w 60 9 || { exec 9>&-; echo "Gagal mendapat kunci $lock_file (60 detik)." >&2; return 1; }
+    "$@" || rc=$?
+    exec 9>&-
+    return "$rc"
+  fi
+  "$@"
+}
+
 # Ganti atau tambah satu baris akun secara atomik (berkas sementara di folder yang sama)
 write_account() { # write_account email hash
   local tmp
@@ -97,8 +113,8 @@ while IFS=, read -r email _old new quota _rest || [[ -n "${email:-}" ]]; do
   else
     log "Menambah $email"
   fi
-  write_account "$email" "{SHA512-CRYPT}$hash"
-  write_quota "$email" "$quota"
+  with_lock write_account "$email" "{SHA512-CRYPT}$hash" || { fail=$((fail+1)); continue; }
+  with_lock write_quota "$email" "$quota" || { fail=$((fail+1)); continue; }
   ok=$((ok+1))
 done < "$csv"
 echo "Selesai. Berhasil: $ok, gagal: $fail"

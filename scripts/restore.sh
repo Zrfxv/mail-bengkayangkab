@@ -34,6 +34,12 @@ listing=$(decrypt | tar -tzf -) || { echo "Arsip rusak atau tidak dapat didekrip
 if grep -Eq '(^/|(^|/)\.\.(/|$))' <<<"$listing"; then
   echo "Arsip berisi jalur berbahaya. Dibatalkan." >&2; exit 1
 fi
+# Tautan simbolik atau keras yang menunjuk ke jalur mutlak atau memakai ".." dapat dipakai untuk menulis di luar
+# folder proyek lewat entri berikutnya. Tautan relatif biasa tetap diizinkan.
+verbose=$(decrypt | tar -tvzf -) || { echo "Arsip rusak atau tidak dapat didekripsi." >&2; exit 1; }
+if grep -Eq '^[lh].* (->|link to) (/|.*\.\.)' <<<"$verbose"; then
+  echo "Arsip berisi tautan berbahaya. Dibatalkan." >&2; exit 1
+fi
 
 if [[ "${FORCE:-0}" != "1" ]]; then
   read -r -p "Ini akan menimpa data dan config saat ini. Ketik YA untuk lanjut: " yn
@@ -42,6 +48,11 @@ fi
 docker compose down 2>/dev/null || true
 decrypt | tar -xzf - -C "$ROOT_DIR"
 chmod 600 .env 2>/dev/null || true
+# ADMIN_UID/ADMIN_GID dari .env hasil pemulihan (lingkungan yang sudah diekspor tetap menang)
+_uid=${ADMIN_UID:-}; _gid=${ADMIN_GID:-}
+load_env 2>/dev/null || true
+[[ -n "$_uid" ]] && ADMIN_UID=$_uid
+[[ -n "$_gid" ]] && ADMIN_GID=$_gid
 mkdir -p data/certs
 chmod 700 data/certs
 chown -R 33:33 data/roundcube/db 2>/dev/null || true

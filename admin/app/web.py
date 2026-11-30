@@ -1145,6 +1145,33 @@ def check_data_dir(cfg):
     return probs
 
 
+class LimitedServer(ThreadingHTTPServer):
+    """Batasi sambungan serentak. Kontainer punya pids_limit 64: tanpa batas, puluhan sambungan lambat
+    (slowloris yang lolos dari Caddy) menghabiskan utas dan membuat healthcheck gagal. Sambungan di atas batas
+    ditutup tanpa jawaban; klien sah mencoba lagi. Utas pemangkas audit dan deteksi memakai sebagian sisa pids."""
+    max_connections = 40
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self._slots = threading.BoundedSemaphore(self.max_connections)
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+
 def serve(cfg: Config):
     probs = check_data_dir(cfg)
     if probs:
@@ -1152,7 +1179,7 @@ def serve(cfg: Config):
         sys.stderr.flush()
         raise SystemExit(1)
     app = App(cfg)
-    srv = ThreadingHTTPServer((cfg.bind, cfg.port), make_handler(app))
+    srv = LimitedServer((cfg.bind, cfg.port), make_handler(app))
     srv.daemon_threads = True
     threading.Thread(target=app.maintenance_loop, daemon=True, name="audit-prune").start()
     if cfg.auto_suspend:

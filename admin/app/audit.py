@@ -1,6 +1,7 @@
 """Log audit JSON-lines, hanya ditambah. Tidak pernah memuat kata sandi, hash, rahasia TOTP, atau id sesi."""
 import json
 import os
+import sys
 import threading
 import time
 
@@ -73,14 +74,20 @@ class AuditLog:
             "action": str(action)[:40], "target": str(target)[:200], "result": str(result)[:40],
         }
         line = json.dumps(entry, ensure_ascii=True)
-        with self._lock:
-            os.makedirs(self.data_dir, exist_ok=True)
-            self._rotate()
-            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-            try:
-                os.write(fd, (line + "\n").encode("ascii"))
-            finally:
-                os.close(fd)
+        try:
+            with self._lock:
+                os.makedirs(self.data_dir, exist_ok=True)
+                self._rotate()
+                fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+                try:
+                    os.write(fd, (line + "\n").encode("ascii"))
+                finally:
+                    os.close(fd)
+        except OSError as ex:
+            # Disk penuh atau izin salah: aksi yang sudah berjalan tidak boleh berakhir sebagai galat 500.
+            # Entri tetap tercatat di stderr (docker compose logs admin) agar tidak hilang diam-diam.
+            sys.stderr.write("PERINGATAN: audit.log tidak dapat ditulis (%s): %s\n" % (type(ex).__name__, line))
+            sys.stderr.flush()
 
     def tail(self, n=200):
         try:
