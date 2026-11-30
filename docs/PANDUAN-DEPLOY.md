@@ -427,6 +427,8 @@ Skrip membuat hash `SHA512-CRYPT` di host dan menuliskannya ke `config/dms/postf
 
 Hapus CSV setelah migrasi selesai: `shred -u migration/accounts.csv`.
 
+Kotak surel akun baru kosong sampai surel lama ditarik dari cPanel. Langkahnya ada di [MIGRASI-IMAPSYNC-LANGKAH.md](MIGRASI-IMAPSYNC-LANGKAH.md). Pengelolaan akun sehari-hari (ganti password, hapus, kuota, alias): [MENGELOLA-AKUN.md](MENGELOLA-AKUN.md).
+
 ---
 
 ## 9. Uji dengan file hosts, swaks, dan openssl
@@ -570,7 +572,7 @@ dig +short MX bengkayangkab.go.id
 
 Server cPanel lama tetap melayani email sampai hari pengalihan. Ikuti [MIGRASI-CUTOVER.md](MIGRASI-CUTOVER.md) secara berurutan:
 
-1. Sinkronisasi awal: `scripts/migrate-imapsync.sh --dry-run initial`, `--simulate initial`, lalu `initial` (butuh `OLD_IMAP_HOST` di `.env` dan CSV).
+1. Sinkronisasi awal (langkah rinci, uji satu akun, dan pemecahan galat: [MIGRASI-IMAPSYNC-LANGKAH.md](MIGRASI-IMAPSYNC-LANGKAH.md)): `scripts/migrate-imapsync.sh --dry-run initial`, `--simulate initial`, lalu `initial` (butuh `OLD_IMAP_HOST` di `.env` dan CSV).
 2. Uji lewat file hosts (bagian 9 di sini).
 3. Turunkan TTL ke 300 detik minimal 48 jam sebelum pengalihan.
 4. `DELTA_DAYS=7 scripts/migrate-imapsync.sh delta` secara berkala.

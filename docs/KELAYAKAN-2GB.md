@@ -24,7 +24,7 @@ Di 2 GB total sekitar 0,8 sampai 1,2 GB. Di 4 GB dengan ClamAV total sekitar 2,2
 - Tidak ada panel admin web. Akun dikelola lewat CLI atau CSV (`scripts/add-accounts-from-csv.sh`, `docker exec mailserver setup ...`).
 - ClamAV mati di host 2 GB (tidak ada pemindaian virus di server, Rspamd tetap menyaring spam). Di host 4 GB ClamAV dihidupkan lewat `ENABLE_CLAMAV=1` di `.env`. Bila RAM ternyata kurang (cek `docker stats` dan `dmesg | grep -i oom`), kembalikan ke `0`.
 - Rspamd dipilih daripada SpamAssassin karena lebih hemat RAM dan sudah menangani DKIM, SPF, dan DMARC.
-- Penggantian password: ubah baris pengguna di CSV lalu jalankan `scripts/add-accounts-from-csv.sh` (password tidak tampil di daftar proses), atau `docker exec -it mailserver setup email update user@bengkayangkab.go.id` (interaktif, tanpa mengetik password di perintah). Plugin `password` Roundcube sengaja tidak diaktifkan.
+- Penggantian password: ubah baris pengguna di CSV lalu jalankan `scripts/add-accounts-from-csv.sh` (password tidak tampil di daftar proses), atau `docker exec -it mailserver setup email update user@bengkayangkab.go.id` (interaktif, tanpa mengetik password di perintah). Plugin `password` Roundcube sengaja tidak diaktifkan (alasan: [MENGELOLA-AKUN.md](MENGELOLA-AKUN.md#8-mengapa-pengguna-belum-bisa-ganti-password-sendiri-di-webmail)).
 - SQLite untuk Roundcube cukup untuk puluhan sampai ratusan akun. Untuk beban besar pertimbangkan PostgreSQL.
 
 ## Swap

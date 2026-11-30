@@ -79,8 +79,22 @@ $config['smtp_user'] = '%u';
 $config['smtp_pass'] = '%p';
 
 // ---------- Plugin ----------
-// Hanya archive, zipdownload, managesieve, dan branding (diatur lewat ROUNDCUBEMAIL_PLUGINS).
-// Plugin password tidak dipakai. Penggantian kata sandi lewat administrator (lihat docs/KELAYAKAN-2GB.md).
+// Aktif (diatur lewat ROUNDCUBEMAIL_PLUGINS di docker-compose.yml): archive, zipdownload, managesieve,
+// newmail_notifier, emoticons, markasjunk, dan branding (tema). Semuanya bawaan image Roundcube.
+// Plugin password tidak dipakai: format akun docker-mailserver tidak cocok dengan driver bawaannya
+// dan Roundcube harus diberi hak tulis ke seluruh hash password (lihat docs/MENGELOLA-AKUN.md).
 $config['managesieve_host'] = 'tls://' . getenv('MAIL_HOSTNAME');
 $config['managesieve_port'] = 4190;
+$config['managesieve_vacation'] = 1;   // menu "Balasan otomatis" (cuti) di Pengaturan
 $config['archive_type'] = 'year';
+
+// Notifikasi surel baru: judul tab dan notifikasi desktop (browser meminta izin sekali). Tanpa suara.
+// Nilai ini hanya bawaan, tiap pengguna dapat mengubahnya di Pengaturan > Preferensi.
+$config['newmail_notifier_basic'] = true;
+$config['newmail_notifier_desktop'] = true;
+$config['newmail_notifier_sound'] = false;
+
+// markasjunk: tombol "Spam" memindahkan surel ke folder Junk. Tanpa driver pembelajar di Roundcube
+// karena Rspamd di mailserver belajar sendiri dari folder Junk (RSPAMD_LEARN=1).
+$config['markasjunk_learning_driver'] = null;
+$config['markasjunk_read_spam'] = true;

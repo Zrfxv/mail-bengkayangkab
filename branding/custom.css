@@ -1,45 +1,72 @@
 /*
- * Tema Webmail Kabupaten Bengkayang (penyesuaian skin Elastic).
+ * Tema Webmail Kabupaten Bengkayang untuk skin Elastic (Roundcube 1.7.x).
+ * Gaya antarmuka bersih seperti webmail modern: rel menu terang, tombol Tulis menonjol,
+ * daftar folder berbentuk pil, kartu putih bersudut bulat, bayangan lembut.
  * Palet dari lambang daerah: hijau tua (utama), emas (aksen), merah (peringatan).
- * Tanpa font atau sumber daya dari CDN luar. Mode gelap mengikuti pengaturan perangkat.
+ * Tanpa font, ikon, atau skrip dari CDN. Font Roboto dan ikon "Icons" sudah dibawa skin Elastic.
+ *
+ * Mode gelap: Elastic memberi kelas "dark-mode" pada <html> (mengikuti perangkat atau tombol
+ * Mode gelap di menu). Karena itu variabel gelap diatur lewat html.dark-mode,
+ * bukan prefers-color-scheme.
+ * Kepadatan: kelas "gm-compact" pada <html> diatur oleh custom.js (tombol di rel menu).
  */
 
 :root {
   --brand: #0f5132;          /* hijau tua, kontras 9:1 di atas putih */
   --brand-hover: #0a3d25;
-  --brand-soft: #e7f1ec;     /* latar item terpilih */
-  --accent: #f2b705;         /* emas: hanya untuk garis/latar, bukan teks di atas putih */
-  --danger: #b42318;         /* merah, hemat dipakai */
-  --bg: #f4f7f5;
-  --surface: #ffffff;
+  --brand-soft: #d8ebdf;     /* pil folder terpilih, baris terpilih */
+  --on-brand: #ffffff;
+  --accent: #f2b705;         /* emas lambang */
+  --compose-bg: #f6cf4a;     /* tombol Tulis */
+  --compose-text: #2b2100;   /* kontras tombol Tulis lebih dari 9:1 */
+  --danger: #b42318;
+  --bg: #eef3f0;             /* latar aplikasi */
+  --surface: #ffffff;        /* kartu daftar dan isi pesan */
+  --read-bg: #f6f9f7;        /* baris pesan yang sudah dibaca */
+  --hover-bg: #e9f2ec;
+  --search-bg: #e3ece7;
   --text: #1c2521;
-  --muted: #55625b;
-  --border: #d5ddd8;
+  --muted: #56635c;          /* kontras 6:1 di atas putih */
+  --border: #d3ddd7;
+  --line: #e6ece8;
   --focus: #1a73e8;
-  --radius: 10px;
-  --shadow: 0 10px 30px rgba(15, 81, 50, .12), 0 2px 6px rgba(0, 0, 0, .06);
-  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  --radius: 12px;
+  --radius-card: 18px;
+  --shadow: 0 1px 2px rgba(15, 40, 28, .08), 0 6px 24px rgba(15, 40, 28, .10);
+  --shadow-lg: 0 2px 6px rgba(15, 40, 28, .12), 0 16px 40px rgba(15, 40, 28, .16);
+  --row-pad: 9px;
+  --font: Roboto, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, "Noto Sans", sans-serif;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --brand: #4cc38a;
-    --brand-hover: #6fd6a2;
-    --brand-soft: #1b3a2b;
-    --accent: #f2b705;
-    --danger: #ff8a80;
-    --bg: #101613;
-    --surface: #18211c;
-    --text: #e6ede9;
-    --muted: #a3b2aa;
-    --border: #2d3b33;
-    --focus: #8ab4f8;
-    --shadow: 0 10px 30px rgba(0, 0, 0, .5);
-  }
+html.dark-mode {
+  --brand: #5fcf97;
+  --brand-hover: #86e0b1;
+  --brand-soft: #21402f;
+  --on-brand: #06140c;
+  --compose-bg: #f2c94c;
+  --compose-text: #2b2100;
+  --danger: #ff8a80;
+  --bg: #0f1512;
+  --surface: #1a231f;
+  --read-bg: #151d19;
+  --hover-bg: #223029;
+  --search-bg: #25312b;
+  --text: #e4ebe7;
+  --muted: #a9b7af;
+  --border: #33433a;
+  --line: #26332c;
+  --focus: #8ab4f8;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .5), 0 6px 24px rgba(0, 0, 0, .45);
+  --shadow-lg: 0 2px 6px rgba(0, 0, 0, .6), 0 16px 40px rgba(0, 0, 0, .55);
 }
+
+html.gm-compact { --row-pad: 3px; }
 
 html, body, button, input, select, textarea { font-family: var(--font); }
-body { color: var(--text); }
+body { color: var(--text); background: var(--bg); }
+html.dark-mode body { background: var(--bg); color: var(--text); }
+html.iframe body, html.iframe.dark-mode body { background: var(--surface); }
+* { scrollbar-width: thin; }
 
 /* Fokus jelas untuk pengguna keyboard */
 a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible,
@@ -49,142 +76,366 @@ textarea:focus-visible, [tabindex]:focus-visible, .btn:focus-visible {
   box-shadow: none !important;
 }
 
-a, .btn, .button, #messagelist tr, #taskmenu a, .form-control {
+a, .btn, .button, #taskmenu a, .form-control, .searchbar, table.messagelist td {
   transition: background-color .15s ease, color .15s ease, border-color .15s ease, box-shadow .15s ease;
 }
 
-/* ---------- Halaman login ---------- */
-body.task-login { background: linear-gradient(160deg, var(--brand) 0%, #0a3d25 55%, #072a1a 100%) fixed; }
+/* ====================================================================
+   Halaman login
+   ==================================================================== */
+body.task-login {
+  background:
+    radial-gradient(900px 500px at 10% -10%, rgba(15, 81, 50, .18), transparent 60%),
+    radial-gradient(700px 420px at 100% 110%, rgba(242, 183, 5, .20), transparent 60%),
+    var(--bg) fixed;
+}
+html.dark-mode body.task-login {
+  background:
+    radial-gradient(900px 500px at 10% -10%, rgba(95, 207, 151, .12), transparent 60%),
+    radial-gradient(700px 420px at 100% 110%, rgba(242, 201, 76, .10), transparent 60%),
+    var(--bg) fixed;
+}
 body.task-login::before {  /* garis emas di atas halaman */
-  content: ""; position: fixed; top: 0; left: 0; right: 0; height: 5px; background: var(--accent); z-index: 10;
+  content: ""; position: fixed; top: 0; left: 0; right: 0; height: 5px;
+  background: linear-gradient(90deg, var(--brand), var(--accent)); z-index: 10;
 }
 body.task-login #layout, body.task-login #layout-content { background: transparent; }
 
 #login-form {
-  max-width: 420px; width: calc(100% - 32px); margin: 6vh auto 24px;
+  max-width: 440px; width: calc(100% - 32px); margin: 7vh auto 24px;
   background: var(--surface); color: var(--text);
-  border-radius: 16px; box-shadow: var(--shadow); padding: 32px 32px 24px;
-  border: 0; text-align: center;
+  border: 1px solid var(--line); border-radius: 28px; box-shadow: var(--shadow-lg);
+  padding: 40px 40px 28px; text-align: center;
 }
 #login-form .formcontent { border-top: 0; }
-/* Gambar: branding/Lambang_Kabupaten_Bengkayang.png (diatur di config/roundcube/custom.inc.php). Rasio asli 1145 x 1600 (potret), jadi tinggi dibatasi. */
+/* Gambar: branding/Lambang_Kabupaten_Bengkayang_200.png (diatur di config/roundcube/custom.inc.php).
+   Rasio asli 1145 x 1600 (potret), jadi tinggi dibatasi. */
 #login-form img#logo, #login-form .logo, #login-form #logo {
-  display: block; max-width: 120px; max-height: 140px; object-fit: contain; width: auto; height: auto; margin: 0 auto 12px;
+  display: block; max-width: 110px; max-height: 150px; object-fit: contain; width: auto; height: auto;
+  margin: 0 auto 14px; opacity: 1;
 }
+#login-form form { display: flex; flex-direction: column; text-align: left; }
 #login-form form::before {
-  content: "Pemerintah Kabupaten Bengkayang";
-  display: block; font-size: 1.25rem; font-weight: 700; color: var(--brand); line-height: 1.3; margin-bottom: 4px;
+  content: "Webmail Pemerintah Kabupaten Bengkayang";
+  display: block; order: -2; text-align: center;
+  font-size: 1.35rem; font-weight: 500; color: var(--text); line-height: 1.3; margin-bottom: 6px;
 }
 #login-form form::after {
   content: "Masuk dengan alamat email dan kata sandi instansi Anda.";
-  display: block; order: -1; font-size: .9rem; color: var(--muted); margin: 0 0 20px; text-align: center;
+  display: block; order: -1; text-align: center;
+  font-size: .95rem; color: var(--muted); margin: 0 0 24px;
 }
-#login-form form { display: flex; flex-direction: column; text-align: left; }
-#login-form form::before, #login-form form::after { text-align: center; }
-#login-form form::after { order: -1; }
-#login-form form::before { order: -2; }
-#login-form .form-control { min-height: 44px; border-radius: 8px; }
-#login-form .formbuttons { margin-top: 20px; }
-#login-form .formbuttons .button, #login-form .formbuttons button { width: 100%; min-height: 46px; font-weight: 600; }
-body.task-login .footer, body.task-login #login-footer { color: rgba(255, 255, 255, .85); }
-body.task-login .footer a { color: #fff; }
+#login-form .form-control, #login-form .input-group-text { min-height: 48px; }
+#login-form .form-control { border-radius: 12px; }
+#login-form .input-group > .form-control:not(:first-child) { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+#login-form .input-group-prepend .input-group-text { border-radius: 12px 0 0 12px; }
+#login-form .formbuttons { margin-top: 24px; }
+#login-form .formbuttons .button, #login-form .formbuttons button {
+  width: 100%; min-height: 48px; font-weight: 500; font-size: 1rem; border-radius: 24px;
+}
+body.task-login .footer, body.task-login #login-footer { color: var(--muted); }
+body.task-login .footer a { color: var(--brand); }
 
 @media (max-width: 480px) {
-  #login-form { margin-top: 4vh; padding: 24px 20px 18px; border-radius: 14px; }
+  #login-form { margin-top: 3vh; padding: 28px 20px 20px; border-radius: 22px; }
 }
 
-/* ---------- Tombol dan kontrol ---------- */
+/* ====================================================================
+   Tombol dan kontrol
+   ==================================================================== */
+.btn { border-radius: 20px; font-weight: 500; }
 .btn.btn-primary, .button.mainaction, button.mainaction {
-  background-color: var(--brand); border-color: var(--brand); color: #fff; border-radius: 8px; font-weight: 600;
+  background-color: var(--brand); border-color: var(--brand); color: var(--on-brand); border-radius: 20px;
 }
 .btn.btn-primary:hover, .button.mainaction:hover, button.mainaction:hover {
   background-color: var(--brand-hover); border-color: var(--brand-hover);
 }
-@media (prefers-color-scheme: dark) {
-  .btn.btn-primary, .button.mainaction, button.mainaction { color: #07140d; }
-}
 .btn.btn-danger, .btn.delete, a.delete { color: var(--danger); }
-.form-control, .custom-select, select, input[type=text], input[type=password] { border-radius: 8px; }
+.form-control, .custom-select, select, input[type=text], input[type=password] { border-radius: var(--radius); }
 .form-control:focus, .custom-select:focus, input:focus, textarea:focus {
   border-color: var(--brand) !important; box-shadow: 0 0 0 3px rgba(15, 81, 50, .25) !important;
 }
+html.dark-mode .form-control:focus, html.dark-mode .custom-select:focus,
+html.dark-mode input:focus, html.dark-mode textarea:focus {
+  box-shadow: 0 0 0 3px rgba(95, 207, 151, .30) !important;
+}
+.popover, .ui-dialog, .popupmenu, ul.toolbarmenu {
+  border-radius: 14px; box-shadow: var(--shadow-lg); border-color: var(--line);
+}
+.ui-dialog { border-radius: 24px; overflow: hidden; }
+#messagestack > div { border-radius: var(--radius); box-shadow: var(--shadow); }
+.alert-danger, .boxerror, #messagestack .error { border-left: 4px solid var(--danger); }
 
-/* ---------- Kerangka dan menu ---------- */
-#layout-menu { background: var(--brand); }
-#layout-menu a, #layout-menu .task-menu-button, #taskmenu a { color: #fff; border-radius: var(--radius); }
-#layout-menu a:hover, #taskmenu a:hover { background: rgba(255, 255, 255, .14); }
-#layout-menu a.selected, #taskmenu a.selected, #layout-menu .task-menu-button.selected {
-  background: rgba(255, 255, 255, .2); box-shadow: inset 4px 0 0 var(--accent); color: #fff;
+/* ====================================================================
+   Kerangka tiga zona: rel menu | sidebar | kartu (daftar + isi)
+   ==================================================================== */
+html body #layout { background: var(--bg); }
+
+/* --- Rel menu kiri (terang) --- */
+#layout-menu { background: transparent; border: 0; }
+html.dark-mode #layout-menu { background: transparent; border-right: 0; }
+#layout-menu .popover-header, html.dark-mode #layout-menu .popover-header {
+  background: transparent !important;
 }
-@media (prefers-color-scheme: dark) {
-  #layout-menu { background: #0a1f15; }
+#layout-menu .popover-header img { opacity: 1; }
+
+#layout-menu #taskmenu a { color: var(--muted); background: transparent; }
+#layout-menu #taskmenu a:hover { color: var(--text); background: transparent; }
+#layout-menu #taskmenu a.selected { color: var(--text); background: transparent; font-weight: 700; }
+#layout-menu #taskmenu .special-buttons { background: transparent !important; }
+#layout-menu #taskmenu a.logout, #layout-menu #taskmenu a.logout:hover { color: var(--danger) !important; }
+
+@media (min-width: 481px) {
+  /* ikon dalam "pil" seperti rel menu webmail modern */
+  #layout-menu #taskmenu a:before {
+    display: block; float: none; margin: 0 auto 2px; border-radius: 16px; text-align: center;
+  }
+  #layout-menu #taskmenu a:hover:before { background: var(--hover-bg); }
+  #layout-menu #taskmenu a.selected:before { background: var(--brand-soft); color: var(--brand); }
+  #layout-menu #taskmenu a.selected:hover:before { background: var(--brand-soft); }
+
+  /* tombol Tulis di rel: dipakai bila custom.js tidak aktif atau di layout sempit */
+  #layout-menu #taskmenu .action-buttons a.compose {
+    width: 56px; height: 56px; margin: 8px auto 14px; padding: 0; border-radius: 18px;
+    background: var(--compose-bg); color: var(--compose-text);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, .25), 0 3px 10px rgba(0, 0, 0, .10);
+  }
+  #layout-menu #taskmenu .action-buttons a.compose:hover { box-shadow: var(--shadow-lg); color: var(--compose-text); }
+  #layout-menu #taskmenu .action-buttons a.compose:before,
+  #layout-menu #taskmenu .action-buttons a.compose:hover:before {
+    width: 56px; height: 56px; line-height: 56px; margin: 0; background: none; border-radius: 0; color: var(--compose-text);
+  }
+  #layout-menu #taskmenu .action-buttons a.compose .inner { display: none; }
 }
-#layout-list .header, #layout-content .header, #layout-sidebar .header, .header {
-  border-bottom: 1px solid var(--border);
+@media (min-width: 481px) and (max-width: 1024px) {
+  #layout-menu #taskmenu a:before { width: 34px; height: 34px; line-height: 34px; border-radius: 12px; margin: 4px auto; }
+  #layout-menu #taskmenu .action-buttons a.compose { width: 38px; height: 38px; border-radius: 12px; margin: 6px auto 10px; }
+  #layout-menu #taskmenu .action-buttons a.compose:before,
+  #layout-menu #taskmenu .action-buttons a.compose:hover:before { width: 38px; height: 38px; line-height: 38px; }
 }
-#layout-sidebar, #layout-list, #layout-content { background: var(--surface); color: var(--text); }
-#layout-sidebar { background: var(--bg); }
-#folderlist-content li > a, #folderlist-content li.mailbox > a { border-radius: 8px; margin: 1px 6px; }
-#folderlist-content li.selected > a, #folderlist-content li.mailbox.selected > a {
-  background: var(--brand-soft); color: var(--brand); font-weight: 600;
+@media (min-width: 1025px) {
+  #layout-menu #taskmenu a:before { width: 56px; height: 32px; line-height: 32px; }
+  #layout-menu #taskmenu a { padding: 6px 0; }
+  #layout-menu #taskmenu a .inner { font-size: .8rem; }
+  #layout-menu .popover-header img { padding: .75rem .5rem .25rem; }
 }
-#folderlist-content .unreadcount { background: var(--brand); color: #fff; border-radius: 10px; }
-@media (prefers-color-scheme: dark) {
-  #folderlist-content .unreadcount { color: #07140d; }
+/* Pada layar lebar tombol Tulis besar di sidebar menggantikan tombol di rel (custom.js) */
+@media (min-width: 1201px) {
+  html.gm-has-compose #layout-menu #taskmenu .action-buttons { display: none; }
 }
 
-/* ---------- Daftar pesan ---------- */
-table.messagelist tbody tr td { padding-top: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
-table.messagelist tbody tr:hover td { background: var(--brand-soft); }
-table.messagelist tbody tr.selected td, table.messagelist tbody tr.focused td {
+/* Tombol kepadatan (ditambahkan custom.js) */
+#taskmenu a.gm-density:before { content: "\f0c9"; font-family: "Icons"; font-weight: 900; }
+
+/* --- Sidebar: tombol Tulis, folder pil, kuota --- */
+html:root #layout-sidebar { background: transparent !important; border: 0 !important; }
+html:root #layout-sidebar > .header {
+  background: transparent !important; border: 0; box-shadow: none;
+  justify-content: flex-start; padding: 6px 8px 0 16px;
+}
+#layout-sidebar > .header .header-title {
+  flex: 1; margin: 0; text-align: left; font-size: .9rem; font-weight: 500; color: var(--muted);
+}
+.gm-avatar {
+  flex: none; width: 36px; height: 36px; margin-right: 10px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--brand); color: var(--on-brand); font-size: 1rem; font-weight: 500; line-height: 1;
+  text-transform: uppercase; align-self: center;
+}
+
+a.gm-compose {
+  display: flex; align-items: center; gap: 12px; flex: none;
+  height: 56px; margin: 10px 16px 10px; padding: 0 26px 0 18px; align-self: flex-start;
+  border-radius: 18px; background: var(--compose-bg); color: var(--compose-text);
+  font-size: .95rem; font-weight: 500; text-decoration: none;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .25), 0 3px 10px rgba(0, 0, 0, .10);
+}
+a.gm-compose:before {
+  content: "\f304"; font-family: "Icons"; font-weight: 900; font-size: 1.1rem; width: 1.4em; text-align: center;
+}
+a.gm-compose:hover { color: var(--compose-text); box-shadow: var(--shadow-lg); text-decoration: none; }
+
+/* Folder dan daftar bagian di sidebar: pil */
+#layout-sidebar ul.listing li, #layout-sidebar ul.treelist li { border: 0; background: transparent; }
+#layout-sidebar ul.listing > li, #layout-sidebar ul.treelist > li { margin: 1px 12px 1px 8px; }
+#layout-sidebar ul.listing li > a, #layout-sidebar ul.treelist li > a {
+  border-radius: 999px; color: var(--text); min-height: 2.6em; line-height: 2.6em;
+}
+#layout-sidebar ul.listing li > a:hover, #layout-sidebar ul.treelist li > a:hover { background: var(--hover-bg); }
+html:root #layout-sidebar ul.listing li.selected > a,
+html:root #layout-sidebar ul.treelist li.selected > a,
+html:root #layout-sidebar ul.listing li.selected > div > a {
+  background: var(--brand-soft); color: var(--brand); font-weight: 700;
+}
+#layout-sidebar ul.listing li > a:before, #layout-sidebar ul.treelist li > a:before { color: var(--muted); }
+#layout-sidebar ul.listing li.selected > a:before, #layout-sidebar ul.treelist li.selected > a:before { color: var(--brand); }
+#layout-sidebar .folderlist li.mailbox.unread > a { color: var(--text); }
+#layout-sidebar .folderlist li.mailbox .unreadcount {
+  background: transparent; color: var(--text); font-size: .85rem; border-radius: 0;
+}
+#layout-sidebar .folderlist li.mailbox.selected .unreadcount { color: var(--brand); }
+#layout-sidebar .folderlist li.mailbox.recent > a > .unreadcount { background: transparent; color: var(--brand); }
+html:root #layout-sidebar > .footer { background: transparent !important; border: 0; color: var(--muted); }
+
+/* --- Kartu: daftar pesan dan isi pesan --- */
+@media (min-width: 769px) {
+  html:root #layout-list {
+    background: var(--surface) !important; margin: 8px 0 8px 0; border: 0;
+    border-radius: var(--radius-card) 0 0 var(--radius-card); box-shadow: var(--shadow);
+    max-width: 44%; flex: 4;
+  }
+  html:root #layout-content {
+    background: var(--surface) !important; margin: 8px 8px 8px 0; overflow: hidden;
+    border-radius: 0 var(--radius-card) var(--radius-card) 0; box-shadow: var(--shadow);
+  }
+  /* halaman tanpa kolom daftar (tulis surel, pengaturan penuh): kartu penuh bersudut bulat */
+  html:root #layout-sidebar + #layout-content, html:root #layout-menu + #layout-content,
+  html:root body.action-compose #layout-content {
+    margin-left: 0; border-radius: var(--radius-card);
+  }
+  html:root #layout-sidebar.sidebar-right { order: 2; margin: 8px 8px 8px 0; }
+  html:root #layout-sidebar.sidebar-right + #layout-content, body.action-compose #layout-content { order: 1; }
+  /* kolom pemisah tetap di tepi kartu */
+  #layout-list .column-resizer { right: -4px; }
+}
+html:root #layout > div > .header {
+  background: transparent !important; border-bottom: 1px solid var(--line); color: var(--text);
+}
+html:root #layout-list > .header, html:root #layout-content > .header {
+  border-radius: inherit; border-bottom-left-radius: 0; border-bottom-right-radius: 0;
+}
+html:root #layout > div > .footer { background: transparent !important; border-top: 1px solid var(--line); }
+
+/* Toolbar: tombol bulat, rapi */
+.menu.toolbar a, #layout > div > .header a.button { border-radius: 20px; }
+.menu.toolbar a:not(.disabled):hover, .header a.button.icon:not(.disabled):hover {
+  background: var(--hover-bg); color: var(--text);
+}
+.menu.toolbar a.disabled { opacity: .45; }
+.menu.toolbar .spacer { opacity: .5; }
+
+/* Kotak cari berbentuk pil */
+.searchbar {
+  height: 44px; min-height: 44px; line-height: 44px; margin: 10px 12px; flex: none;
+  border: 0; border-radius: 24px; background: var(--search-bg);
+}
+.searchbar:hover { box-shadow: 0 1px 3px rgba(0, 0, 0, .15); }
+.searchbar:focus-within { background: var(--surface); box-shadow: 0 0 0 2px var(--brand), var(--shadow); }
+.searchbar form:before { height: 44px; margin-left: 16px; color: var(--muted); }
+.searchbar input, .searchbar input:focus, .searchbar input:focus-visible {
+  outline: 0 !important; box-shadow: none !important; border: 0 !important; color: var(--text); font-size: 1rem;
+}
+.searchbar a { color: var(--muted); }
+.searchbar a:before { height: 44px; }
+.searchbar a.selected { color: var(--brand); }
+.searchoptions { margin: 0 12px; border-radius: var(--radius); }
+
+/* ====================================================================
+   Daftar pesan
+   ==================================================================== */
+table#messagelist tbody tr td {
+  background: var(--read-bg); color: var(--text);
+  padding-top: var(--row-pad); padding-bottom: var(--row-pad);
+  border-bottom: 1px solid var(--line);
+}
+table#messagelist tbody tr.unread td { background: var(--surface); }
+table#messagelist tbody tr:hover td { background: var(--hover-bg); }
+table#messagelist tbody tr.selected td, table#messagelist tbody tr.focused td {
   background: var(--brand-soft); color: var(--text);
 }
-table.messagelist tbody tr.selected td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
-table.messagelist tbody tr.unread td, table.messagelist tbody tr.unread a { font-weight: 700; }
-table.messagelist .subject a, table.messagelist .fromto { color: var(--text); }
-table.messagelist .date, table.messagelist .size { color: var(--muted); }
-table.messagelist tbody tr.flagged td.subject a, table.messagelist tr.flagged .flag span { color: var(--danger); }
-table.messagelist tbody tr.deleted td { opacity: .6; }
+table#messagelist tbody tr.selected td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
 
-/* ---------- Panel baca pesan ---------- */
-#messagecontframe, .message-part, #message-content { background: var(--surface); }
-.message-headers, #message-header, .header-title { color: var(--text); }
-.message-htmlpart, .message-part, #messagebody { line-height: 1.6; font-size: 1rem; max-width: 80ch; }
-.message-part a, #messagebody a { color: var(--brand); text-decoration: underline; text-underline-offset: 2px; }
-.header-title { font-weight: 700; }
-#message-header .subject { font-size: 1.25rem; font-weight: 700; line-height: 1.35; }
-.attachmentslist li, .attachmentslist a { border-radius: 8px; }
-
-/* ---------- Penulisan pesan dan pengaturan ---------- */
-#compose-content, #composebody { line-height: 1.5; }
-.popover, .ui-dialog, .menu .popupmenu, ul.toolbarmenu { border-radius: var(--radius); box-shadow: var(--shadow); }
-.alert-danger, .boxerror, #messagestack .error { border-left: 4px solid var(--danger); }
-#messagestack > div { border-radius: var(--radius); box-shadow: var(--shadow); }
-
-/* ---------- Mode gelap: permukaan utama Elastic ---------- */
-@media (prefers-color-scheme: dark) {
-  html, body, .iframe-wrapper, .ui-dialog, .popover, .popupmenu, .toolbarmenu,
-  .form-control, .custom-select, textarea, select, input[type=text], input[type=password],
-  table.records-table, .propform fieldset, .formcontent, .boxcontent {
-    background-color: var(--surface); color: var(--text); border-color: var(--border);
-  }
-  #layout-content > .header, #layout-list > .header, #layout-sidebar > .header, .header, .footer, .toolbar {
-    background-color: var(--surface); color: var(--text);
-  }
-  .toolbar a, .header a, .toolbar a.disabled { color: var(--text); }
-  .toolbar a.disabled { opacity: .5; }
-  a { color: var(--brand); }
-  ::placeholder { color: var(--muted); }
+table#messagelist td.subject span { line-height: 1.8em; }
+html.gm-compact table#messagelist td.subject span { line-height: 1.5em; }
+table#messagelist td.subject span.fromto { font-size: .95rem; color: var(--text); }
+table#messagelist td.subject span.subject, table#messagelist td.subject span.subject a {
+  font-size: .92rem; color: var(--muted);
 }
+table#messagelist td.subject span.date { font-size: .8rem; color: var(--muted); }
+/* belum dibaca: tebal dan teks penuh, seperti inbox webmail modern */
+table#messagelist tr.unread td.subject span.fromto,
+table#messagelist tr.unread td.subject span.subject,
+table#messagelist tr.unread td.subject span.subject a,
+table#messagelist tr.unread td.subject span.date { font-weight: 700; color: var(--text); }
+table#messagelist tbody tr.flagged td.subject span.subject a,
+table#messagelist tr.flagged span.flag span { color: var(--danger); }
+table#messagelist tbody tr.deleted td { opacity: .6; }
+table#messagelist span.msgicon.status.unread:before { color: var(--brand); }
 
-/* ---------- Ponsel dan tablet ---------- */
+/* ====================================================================
+   Panel baca pesan (di dalam iframe)
+   ==================================================================== */
+#message-header { padding-top: 8px; }
+#message-header .subject {
+  font-size: 1.45rem; font-weight: 400; line-height: 1.35; color: var(--text);
+}
+.message-headers, .header-title { color: var(--text); }
+#message-header .header .contactphoto, #message-header .header .contactphoto img { border-radius: 50%; }
+#message-content, .message-part, #messagebody { background: var(--surface); }
+.message-htmlpart, .message-part, #messagebody { line-height: 1.6; font-size: 1rem; }
+.message-part a, #messagebody a { color: var(--brand); text-decoration: underline; text-underline-offset: 2px; }
+.attachmentslist { border-radius: var(--radius); border-color: var(--line); }
+.attachmentslist li { border-radius: 8px; }
+
+/* ====================================================================
+   Tulis surel (kartu melayang) dan pengaturan
+   ==================================================================== */
+@media (min-width: 769px) {
+  body.task-mail.action-compose #layout-content { box-shadow: var(--shadow-lg); margin: 12px; }
+  body.task-mail.action-compose #layout-sidebar.sidebar-right { margin: 12px 12px 12px 0; }
+}
+#compose-content, #composebody { line-height: 1.5; }
+body.action-compose .formbuttons .btn.send, body.action-compose button.send {
+  border-radius: 24px; min-height: 40px; padding: 0 28px; font-weight: 500;
+}
+#compose-headers .form-control, #compose-headers .recipient-input { border-radius: 8px; }
+.propform fieldset, .formcontent { border-radius: var(--radius); }
+
+/* ====================================================================
+   Mode gelap: sisa permukaan Elastic yang berwarna tetap
+   ==================================================================== */
+html.dark-mode .form-control, html.dark-mode .custom-select, html.dark-mode textarea,
+html.dark-mode select, html.dark-mode input[type=text], html.dark-mode input[type=password],
+html.dark-mode .ui-dialog, html.dark-mode .popover, html.dark-mode .popupmenu,
+html.dark-mode .toolbarmenu {
+  background-color: var(--surface); color: var(--text); border-color: var(--border);
+}
+html.dark-mode .searchbar { background: var(--search-bg); }
+html.dark-mode .searchbar:focus-within { background: var(--surface); }
+html.dark-mode .toolbar a, html.dark-mode .header a { color: var(--text); }
+html.dark-mode ::placeholder { color: var(--muted); }
+html.dark-mode #layout-menu #taskmenu a { color: var(--muted); }
+html.dark-mode #layout-menu #taskmenu a:hover, html.dark-mode #layout-menu #taskmenu a.selected { color: var(--text); }
+html.dark-mode #layout-menu #taskmenu .action-buttons a.compose { color: var(--compose-text); }
+html.dark-mode #layout-menu #taskmenu a.selected:before { color: var(--brand); }
+html.dark-mode body.task-login #login-form { border-color: var(--border); }
+
+/* ====================================================================
+   Tablet dan ponsel
+   ==================================================================== */
 @media (max-width: 1024px) {
-  table.messagelist tbody tr td { padding-top: 12px; padding-bottom: 12px; }
-  .btn, .button, #taskmenu a { min-height: 44px; }
+  table#messagelist tbody tr td { padding-top: 12px; padding-bottom: 12px; }
+  .btn, .button { min-height: 44px; }
+}
+@media (max-width: 768px) {
+  /* satu kolom, tanpa kartu melayang */
+  html:root #layout { background: var(--surface); }
+  html:root #layout-list, html:root #layout-content, html:root #layout-sidebar {
+    margin: 0; border-radius: 0; box-shadow: none; background: var(--surface) !important; max-width: none;
+  }
+  html:root #layout > div > .header { border-bottom: 1px solid var(--line); background: var(--surface) !important; }
+  .searchbar { margin: 8px 10px; }
+  .floating-action-buttons a.button {
+    width: 56px; height: 56px; border-radius: 18px; background: var(--compose-bg); color: var(--compose-text);
+    box-shadow: var(--shadow-lg); opacity: 1; margin: 0 16px 16px 0;
+  }
+  .floating-action-buttons a.button:before { width: 56px; height: 56px; line-height: 56px; }
 }
 @media (max-width: 600px) {
   html { font-size: 16px; }
   .message-htmlpart, #messagebody { font-size: 1rem; }
+  #message-header .subject { font-size: 1.25rem; }
+  a.gm-compose { margin: 10px 12px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

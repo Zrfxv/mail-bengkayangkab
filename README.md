@@ -48,6 +48,8 @@ Server baru dapat disiapkan dan diuji lebih dulu sementara cPanel tetap melayani
 
 - [Panduan deploy lengkap (Proxmox LXC, Docker, deploy, DNS, backup)](docs/PANDUAN-DEPLOY.md)
 - [Kelayakan 2 GB dan pemilihan stack](docs/KELAYAKAN-2GB.md)
+- [Mengelola akun email (tambah, ganti password, hapus, kuota, alias, DKIM)](docs/MENGELOLA-AKUN.md)
+- [Menarik surel dari cPanel lama, langkah demi langkah (imapsync)](docs/MIGRASI-IMAPSYNC-LANGKAH.md)
 - [Migrasi dan cutover bertahap, rollback](docs/MIGRASI-CUTOVER.md)
 - [Audit keamanan, risiko sisa, dan verifikasi](docs/KEAMANAN.md)
 - [DNS, TLS, MTA-STS, dan keamanan jaringan](docs/DNS-DAN-KEAMANAN.md)

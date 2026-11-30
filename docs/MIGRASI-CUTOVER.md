@@ -30,7 +30,7 @@ email,old_password,new_password,quota_mb
 nama@bengkayangkab.go.id,PASSWORD_LAMA,PASSWORD_BARU,1024
 ```
 
-- `old_password`: password akun di cPanel. Jika tidak diketahui, reset dari cPanel atau minta admin cPanel memakai fitur master/impersonasi.
+- `old_password`: password akun di cPanel. Jika tidak diketahui, reset dari cPanel. `migrate-imapsync.sh` hanya mendukung login biasa dan tidak memakai master user atau impersonasi (lihat [MIGRASI-IMAPSYNC-LANGKAH.md](MIGRASI-IMAPSYNC-LANGKAH.md#8-password-cpanel-tidak-diketahui)).
 - `new_password`: password di server baru (boleh sama). Password tidak boleh mengandung koma (baris dengan kolom lebih dari empat ditolak) dan minimal 10 karakter. `add-accounts-from-csv.sh` membuat hash di host lewat stdin (`openssl passwd -6 -stdin`) lalu menulisnya ke `config/dms/postfix-accounts.cf`, sehingga password tidak muncul di daftar proses. Pastikan paket `openssl` terpasang.
 - `quota_mb`: kuota akun baru.
 - Ukuran tiap akun dapat dilihat di cPanel (Email Disk Usage). Akun yang tidak dipakai cukup tidak dimasukkan ke CSV.
@@ -54,7 +54,7 @@ scripts/migrate-imapsync.sh --simulate initial  # imapsync --dry, tidak menulis
 scripts/migrate-imapsync.sh initial
 ```
 
-Log per akun ada di `migration/logs/`. Ulangi untuk akun yang gagal. Secara default folder Junk, Spam, dan Trash dilewati (`EXCLUDE_JUNK=0` untuk menyertakannya). Imapsync aman dijalankan berulang karena tidak menggandakan surel.
+Log per akun ada di `migration/logs/`. Langkah rinci, pengujian satu akun, dan daftar galat umum ada di [MIGRASI-IMAPSYNC-LANGKAH.md](MIGRASI-IMAPSYNC-LANGKAH.md). Untuk mengulang akun yang gagal, buat CSV berisi akun itu saja dan berikan sebagai argumen. Secara default folder Junk, Spam, dan Trash dilewati (`EXCLUDE_JUNK=0` untuk menyertakannya). Imapsync aman dijalankan berulang karena tidak menggandakan surel.
 
 ## 4. Uji sebelum DNS dialihkan
 

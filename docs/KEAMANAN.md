@@ -61,7 +61,7 @@ Status: `Selesai` berarti perubahan ada di repositori. `Sebagian` berarti ada ke
 | 21 | IP klien nyata ke Roundcube (`proxy_whitelist`, XFF dari Caddy, XFF palsu dibuang) | Selesai (diuji di Caddy) | `Caddyfile`, `custom.inc.php` |
 | 22 | Pembatasan percobaan login webmail (`login_rate_limit` 3 per menit per IP klien). Tidak terlihat oleh fail2ban DMS, lihat risiko sisa | Sebagian | `custom.inc.php` |
 | 23 | `disable_functions` untuk Apache (exec, system, proc_open, dan sejenisnya), tanpa memengaruhi composer CLI | Selesai, belum teruji runtime | `apache-hardening.conf` |
-| 24 | Plugin dibatasi: archive, zipdownload, managesieve, branding. Plugin `password` tidak dipakai | Selesai | `docker-compose.yml`, `custom.inc.php` |
+| 24 | Plugin dibatasi: archive, zipdownload, managesieve, newmail_notifier, emoticons, markasjunk, branding (semua bawaan image, tanpa sumber luar). Plugin `password` tidak dipakai | Selesai | `docker-compose.yml`, `custom.inc.php` |
 | 25 | Pemeriksa ejaan eksternal dimatikan (`enable_spellcheck=false`) | Selesai | `custom.inc.php` |
 | 26 | VRFY dimatikan, HELO wajib, banner Postfix tanpa versi, batas laju AUTH | Selesai | `config/dms/postfix-main.cf` |
 | 27 | Bukan open relay: `PERMIT_DOCKER=none`, `mynetworks` hanya localhost, `SPOOF_PROTECTION=1` | Selesai | `docker-compose.yml` |

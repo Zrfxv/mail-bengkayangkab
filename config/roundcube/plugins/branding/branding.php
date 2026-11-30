@@ -1,6 +1,6 @@
 <?php
 /**
- * Plugin kecil: memuat CSS kustom dari branding/custom.css
+ * Plugin kecil: memuat CSS dan JS kustom dari branding/custom.css dan branding/custom.js
  * (dipasang di plugins/branding_assets/custom.css, lihat docker-compose.yml)
  */
 class branding extends rcube_plugin
@@ -16,6 +16,8 @@ class branding extends rcube_plugin
     {
         $rcmail = rcmail::get_instance();
         $rcmail->output->include_css('plugins/branding_assets/custom.css');
+        // Pelengkap tema: tombol Tulis di sidebar, inisial pengguna, pilihan kepadatan (aman bila gagal dimuat)
+        $rcmail->output->include_script('plugins/branding_assets/custom.js');
         // Warna bilah alamat di browser ponsel
         $rcmail->output->add_header('<meta name="theme-color" content="#0f5132" />');
         return $args;
