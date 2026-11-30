@@ -17,8 +17,19 @@
   --brand-soft: #d8ebdf;     /* pil folder terpilih, baris terpilih */
   --on-brand: #ffffff;
   --accent: #f2b705;         /* emas lambang */
-  --compose-bg: #f6cf4a;     /* tombol Tulis */
-  --compose-text: #2b2100;   /* kontras tombol Tulis lebih dari 9:1 */
+  /* Tombol Tulis, mode terang: hijau lambang, teks putih (kontras 9,4:1; hover 12,3:1; aktif 14,5:1) */
+  --compose-bg: #0f5132;
+  --compose-bg-hover: #0a3d25;
+  --compose-bg-active: #07301d;
+  --compose-text: #ffffff;
+  --compose-ring: rgba(242, 183, 5, .9);   /* cincin emas dekoratif */
+  /* Kuota: batang dan teks (kontras teks peringatan di atas latar #eef3f0 minimal 6:1) */
+  --quota-ok: #0f5132;
+  --quota-warn: #b45309;
+  --quota-danger: #b42318;
+  --quota-track: #dfe8e3;
+  --quota-text-warn: #8a4b08;
+  --quota-text-danger: #b42318;
   --danger: #b42318;
   --bg: #eef3f0;             /* latar aplikasi */
   --surface: #ffffff;        /* kartu daftar dan isi pesan */
@@ -43,8 +54,18 @@ html.dark-mode {
   --brand-hover: #86e0b1;
   --brand-soft: #21402f;
   --on-brand: #06140c;
-  --compose-bg: #f2c94c;
-  --compose-text: #2b2100;
+  /* Tombol Tulis, mode gelap: permukaan hijau gelap, teks emas (kontras 7,2:1; hover 6,1:1; aktif 8,6:1) */
+  --compose-bg: #21402f;
+  --compose-bg-hover: #2c5640;
+  --compose-bg-active: #183324;
+  --compose-text: #f2c94c;
+  --compose-ring: rgba(242, 201, 76, .55);
+  --quota-ok: #5fcf97;
+  --quota-warn: #f2b705;
+  --quota-danger: #ff8a80;
+  --quota-track: #33433a;
+  --quota-text-warn: #f2b705;
+  --quota-text-danger: #ff8a80;
   --danger: #ff8a80;
   --bg: #0f1512;
   --surface: #1a231f;
@@ -198,9 +219,13 @@ html.dark-mode #layout-menu { background: transparent; border-right: 0; }
   #layout-menu #taskmenu .action-buttons a.compose {
     width: 56px; height: 56px; margin: 8px auto 14px; padding: 0; border-radius: 18px;
     background: var(--compose-bg); color: var(--compose-text);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, .25), 0 3px 10px rgba(0, 0, 0, .10);
+    box-shadow: 0 0 0 2px var(--compose-ring), 0 3px 10px rgba(0, 0, 0, .15);
   }
-  #layout-menu #taskmenu .action-buttons a.compose:hover { box-shadow: var(--shadow-lg); color: var(--compose-text); }
+  #layout-menu #taskmenu .action-buttons a.compose:hover,
+  #layout-menu #taskmenu .action-buttons a.compose:focus-visible {
+    background: var(--compose-bg-hover); box-shadow: 0 0 0 2px var(--compose-ring), var(--shadow-lg); color: var(--compose-text);
+  }
+  #layout-menu #taskmenu .action-buttons a.compose:active { background: var(--compose-bg-active); }
   #layout-menu #taskmenu .action-buttons a.compose:before,
   #layout-menu #taskmenu .action-buttons a.compose:hover:before {
     width: 56px; height: 56px; line-height: 56px; margin: 0; background: none; border-radius: 0; color: var(--compose-text);
@@ -248,12 +273,19 @@ a.gm-compose {
   height: 56px; margin: 10px 16px 10px; padding: 0 26px 0 18px; align-self: flex-start;
   border-radius: 18px; background: var(--compose-bg); color: var(--compose-text);
   font-size: .95rem; font-weight: 500; text-decoration: none;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, .25), 0 3px 10px rgba(0, 0, 0, .10);
+  box-shadow: 0 0 0 2px var(--compose-ring), 0 3px 10px rgba(0, 0, 0, .15);
+  transition: background-color .15s, box-shadow .15s;
 }
 a.gm-compose:before {
   content: "\f304"; font-family: "Icons"; font-weight: 900; font-size: 1.1rem; width: 1.4em; text-align: center;
 }
-a.gm-compose:hover { color: var(--compose-text); box-shadow: var(--shadow-lg); text-decoration: none; }
+a.gm-compose:hover, a.gm-compose:focus-visible {
+  background: var(--compose-bg-hover); color: var(--compose-text); text-decoration: none;
+  box-shadow: 0 0 0 2px var(--compose-ring), var(--shadow-lg);
+}
+a.gm-compose:active { background: var(--compose-bg-active); }
+a.gm-compose:focus-visible, #layout-menu #taskmenu .action-buttons a.compose:focus-visible,
+.floating-action-buttons a.button:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 
 /* Folder dan daftar bagian di sidebar: pil */
 #layout-sidebar ul.listing li, #layout-sidebar ul.treelist li { border: 0; background: transparent; }
@@ -276,6 +308,31 @@ html:root #layout-sidebar ul.listing li.selected > div > a {
 #layout-sidebar .folderlist li.mailbox.selected .unreadcount { color: var(--brand); }
 #layout-sidebar .folderlist li.mailbox.recent > a > .unreadcount { background: transparent; color: var(--brand); }
 html:root #layout-sidebar > .footer { background: transparent !important; border: 0; color: var(--muted); }
+
+/* --- Kuota penyimpanan (widget Roundcube di dasar sidebar; teks dan warna diatur custom.js) --- */
+html:root #layout-sidebar > .footer .quota-widget {
+  max-width: none; padding: .5rem 1rem .75rem 1.25rem; flex-wrap: wrap; row-gap: .25rem;
+  color: var(--muted); cursor: pointer;
+}
+.quota-widget:before { color: var(--muted); }
+.quota-widget .count { font-size: .8rem; order: 2; color: inherit; }
+.quota-widget .bar {
+  flex: 1 1 5rem; min-width: 5rem; height: .5rem; margin: 0 .75rem; border: 0; border-radius: 999px;
+  background-color: var(--quota-track); overflow: hidden;
+}
+.quota-widget .bar .value {
+  height: 100%; border-radius: 999px; opacity: 1;
+  background-color: var(--quota-ok); transition: width .3s, background-color .3s;
+}
+.quota-widget .bar .value.warning, .quota-widget[data-gm-level="warn"] .bar .value { background-color: var(--quota-warn); }
+.quota-widget[data-gm-level="danger"] .bar .value { background-color: var(--quota-danger); }
+.quota-widget .gm-quota-text { flex: 1 0 100%; order: 3; font-size: .75rem; line-height: 1.3; color: var(--muted); }
+.quota-widget[data-gm-level="warn"] .count, .quota-widget[data-gm-level="warn"] .gm-quota-text { color: var(--quota-text-warn); font-weight: 500; }
+.quota-widget[data-gm-level="danger"] .count, .quota-widget[data-gm-level="danger"] .gm-quota-text { color: var(--quota-text-danger); font-weight: 700; }
+html.dark-mode .quota-widget .bar { background-color: var(--quota-track); }
+/* Tabel rincian kuota (Pengaturan > Folder dan dialog saat widget diklik) */
+.quota-info .root { font-style: normal; }
+html.dark-mode .quota-info th, html.dark-mode .quota-info td { color: var(--text); border-color: var(--border); }
 
 /* --- Kartu: daftar pesan dan isi pesan --- */
 @media (min-width: 769px) {
@@ -406,7 +463,8 @@ html.dark-mode .toolbar a, html.dark-mode .header a { color: var(--text); }
 html.dark-mode ::placeholder { color: var(--muted); }
 html.dark-mode #layout-menu #taskmenu a { color: var(--muted); }
 html.dark-mode #layout-menu #taskmenu a:hover, html.dark-mode #layout-menu #taskmenu a.selected { color: var(--text); }
-html.dark-mode #layout-menu #taskmenu .action-buttons a.compose { color: var(--compose-text); }
+html.dark-mode #layout-menu #taskmenu .action-buttons a.compose,
+html.dark-mode #layout-menu #taskmenu .action-buttons a.compose:before { color: var(--compose-text); }
 html.dark-mode #layout-menu #taskmenu a.selected:before { color: var(--brand); }
 html.dark-mode body.task-login #login-form { border-color: var(--border); }
 
@@ -427,8 +485,10 @@ html.dark-mode body.task-login #login-form { border-color: var(--border); }
   .searchbar { margin: 8px 10px; }
   .floating-action-buttons a.button {
     width: 56px; height: 56px; border-radius: 18px; background: var(--compose-bg); color: var(--compose-text);
-    box-shadow: var(--shadow-lg); opacity: 1; margin: 0 16px 16px 0;
+    box-shadow: 0 0 0 2px var(--compose-ring), var(--shadow-lg); opacity: 1; margin: 0 16px 16px 0;
   }
+  .floating-action-buttons a.button:hover, .floating-action-buttons a.button:focus-visible { background: var(--compose-bg-hover); }
+  .floating-action-buttons a.button:active { background: var(--compose-bg-active); }
   .floating-action-buttons a.button:before { width: 56px; height: 56px; line-height: 56px; }
 }
 @media (max-width: 600px) {

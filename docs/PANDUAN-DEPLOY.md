@@ -765,7 +765,7 @@ nano .env
 | `ADMIN_ALLOW` | Daftar CIDR yang boleh membuka panel, dipisah spasi. Bawaan `0.0.0.0/0 ::/0` (terbuka untuk semua). **Di produksi batasi**, mis. `203.0.113.10/32 10.8.0.0/24` |
 | `MEM_ADMIN` | Batas memori kontainer, bawaan `96m` |
 | `ADMIN_UID`, `ADMIN_GID` | Pemilik proses panel dan folder `data/admin`, bawaan `10001` |
-| `DEFAULT_QUOTA_MB` | Kuota bawaan akun baru, bawaan `1024` |
+| `DEFAULT_QUOTA_MB` | Kuota bawaan akun baru dan akun tanpa kuota sendiri (jadi `POSTFIX_MAILBOX_SIZE_LIMIT` di DMS), bawaan `1024`. Jangan 0 |
 
 Pemasangan lama yang `.env`-nya dibuat sebelum panel ada: salin blok "Panel admin" dari `.env.example` ke `.env`.
 

@@ -3,6 +3,7 @@
  * Jika berkas ini gagal dimuat, webmail tetap berfungsi dan hanya kehilangan:
  *  - tombol Tulis besar di sidebar (tombol Tulis di rel menu tetap tampil)
  *  - lingkaran inisial pengguna
+ *  - teks dan warna peringatan pada indikator kuota penyimpanan (batang bawaan Roundcube tetap tampil)
  *  - tombol pilihan kepadatan tampilan (Nyaman / Ringkas)
  */
 (function () {
@@ -89,8 +90,60 @@
     box.insertBefore(a, box.firstChild);
   }
 
+  /* ---------- Kuota penyimpanan ---------- */
+  // Fungsi murni (diuji dengan node, lihat admin/tests atau docs). Roundcube memberi used dan total dalam KB.
+  function quotaLevel(percent) {
+    var p = Number(percent);
+    if (!isFinite(p)) { return 'ok'; }
+    if (p >= 90) { return 'danger'; }
+    if (p >= 80) { return 'warn'; }
+    return 'ok';
+  }
+  function fmtSize(kb) {
+    var units = ['KB', 'MB', 'GB', 'TB'], v = Number(kb), i = 0;
+    if (!isFinite(v) || v < 0) { v = 0; }
+    while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+    var n = (i === 0 || v >= 100) ? String(Math.round(v)) : (Math.round(v * 10) / 10).toFixed(1).replace(/\.0$/, '');
+    return n.replace('.', ',') + ' ' + units[i];
+  }
+  function quotaText(used, total, percent) {
+    var pct = Math.round(Number(percent) || 0);
+    var text = fmtSize(used) + ' dari ' + fmtSize(total) + ' (' + pct + '%)';
+    if (pct >= 100) { return text + '. Penyimpanan penuh, hapus surel agar dapat menerima surel baru.'; }
+    if (pct >= 90) { return text + '. Hampir penuh, segera kosongkan Sampah dan Spam.'; }
+    if (pct >= 80) { return text + '. Penyimpanan mulai penuh.'; }
+    return text;
+  }
+  window.__bkygTheme = { quotaLevel: quotaLevel, quotaText: quotaText, fmtSize: fmtSize };
+
+  function applyQuota(p) {
+    var box = document.getElementById('quotadisplay');
+    if (!box || !p || !p.total) { return; }
+    var pct = Number(p.percent);
+    if (!isFinite(pct)) { pct = Math.round((Number(p.used) || 0) * 100 / p.total); }
+    var level = quotaLevel(pct);
+    var text = quotaText(p.used, p.total, pct);
+    box.setAttribute('data-gm-level', level);
+    var line = box.querySelector('.gm-quota-text');
+    if (!line) {
+      line = document.createElement('span');
+      line.className = 'gm-quota-text';
+      box.appendChild(line);
+    }
+    line.textContent = text;
+    box.setAttribute('aria-label', 'Penyimpanan: ' + text);
+  }
+
+  function initQuota() {
+    var rc = window.rcmail;
+    if (!rc || !rc.addEventListener || rc.__gmQuota) { return; }
+    rc.__gmQuota = true;
+    rc.addEventListener('setquota', applyQuota);
+    if (rc.env && rc.env.quota_content) { applyQuota(rc.env.quota_content); }
+  }
+
   ready(function () {
-    var steps = [initCompose, initAvatar, initDensity];
+    var steps = [initCompose, initAvatar, initDensity, initQuota];
     for (var i = 0; i < steps.length; i++) {
       try { steps[i](); } catch (e) { /* satu langkah gagal tidak boleh menghentikan yang lain */ }
     }

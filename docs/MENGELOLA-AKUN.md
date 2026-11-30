@@ -40,7 +40,7 @@ Daftar semua perintah dan opsinya: `docker exec mailserver setup help`.
    sudo docker exec mailserver setup email list
    ```
 
-   Skrip membuat hash SHA512-CRYPT di host (`openssl passwd -6 -stdin`), menulisnya ke `config/dms/postfix-accounts.cf`, lalu memanggil `setup quota set`. Akun aktif beberapa detik kemudian. Bila akun sudah ada, password dan kuotanya diperbarui sesuai CSV.
+   Skrip membuat hash SHA512-CRYPT di host (`openssl passwd -6 -stdin`), menulisnya ke `config/dms/postfix-accounts.cf`, lalu menulis kuota (`email:<n>M`) ke `config/dms/dovecot-quotas.cf`, format yang sama dengan `setup quota set` dan panel admin. Tanpa `docker`. Kolom `quota_mb` yang kosong memakai `DEFAULT_QUOTA_MB` dari `.env`. Akun aktif beberapa detik kemudian. Bila akun sudah ada, password dan kuotanya diperbarui sesuai CSV.
 
 3. Hapus CSV bila tidak dipakai lagi: `shred -u migration/accounts.csv`.
 
@@ -75,7 +75,7 @@ sudo docker exec mailserver setup email list
 sudo docker exec mailserver doveadm quota get -u nama@bengkayangkab.go.id
 ```
 
-Kuota dipakai karena `ENABLE_QUOTAS: 1` di `docker-compose.yml`. Pengguna juga melihat pemakaian kuota di kiri bawah webmail.
+Kuota dipakai karena `ENABLE_QUOTAS: 1` di `docker-compose.yml`. Pengguna melihat pemakaian kuota di kiri bawah webmail (lihat bagian 5a).
 
 ## 5. Mengatur kuota
 
@@ -85,6 +85,28 @@ sudo docker exec mailserver setup quota del nama@bengkayangkab.go.id    # tanpa 
 ```
 
 Satuan umum: `500M`, `2G`. Bila surel masuk ditolak atau imapsync berhenti dengan "Disk quota exceeded", naikkan kuota akun yang bersangkutan.
+
+## 5a. Kuota bawaan, indikator di webmail, dan peringatan
+
+**Kuota bawaan.** Akun tanpa baris di `dovecot-quotas.cf` memakai `POSTFIX_MAILBOX_SIZE_LIMIT`, yang di `docker-compose.yml` diisi dari `DEFAULT_QUOTA_MB` di `.env` (bawaan 1024 MB). Tanpa pengaturan ini DMS 17 memakai batas 0, yang berarti tanpa batas, dan Dovecot tidak melaporkan kuota sama sekali. Akibatnya webmail tidak menampilkan indikator penyimpanan. Jangan mengisi `DEFAULT_QUOTA_MB=0`. Mengubah nilai ini perlu `docker compose up -d mailserver` (kontainer dibuat ulang, surel tidak hilang).
+
+**Akun lama yang sudah ada.** Akun yang dibuat sebelum pengaturan ini ikut memakai kuota bawaan setelah mailserver dibuat ulang. Untuk memberi kuota sendiri, pakai panel (**Ubah kuota**) atau CLI. Satu kali jalan untuk semua akun yang belum punya baris kuota, misalnya 2 GB:
+
+```bash
+for a in $(sudo docker exec mailserver setup email list | awk '/^\* /{print $2}'); do
+  grep -qi "^$a:" config/dms/dovecot-quotas.cf 2>/dev/null || sudo docker exec mailserver setup quota set "$a" 2G
+done
+```
+
+Periksa hasilnya dengan `sudo docker exec mailserver doveadm quota get -u nama@bengkayangkab.go.id`.
+
+**Yang dilihat pengguna.** Di dasar daftar folder webmail ada batang penyimpanan dengan teks seperti `1,2 GB dari 2 GB (60%)`. Batang hijau di bawah 80%, kuning tua mulai 80%, merah mulai 90%, dan kedua mode (terang dan gelap) punya warna sendiri. Mengeklik batang membuka rincian. Rincian per folder ada di **Pengaturan > Folder**.
+
+**Peringatan lewat surel.** DMS 17 sudah mengirim surel ke kotak masuk pengguna saat pemakaian melewati 80% dan 95%, dan saat kembali di bawah batas (konfigurasi `quota_warning` bawaan di `90-quota.conf`). Repo ini mengganti isi pesannya ke bahasa Indonesia lewat `config/dms/user-patches.sh` dan `config/dms/quota-warning.sh`. Bila pemasangan gagal, pesan bawaan DMS (bahasa Inggris) tetap terkirim. Tidak ada konfigurasi `quota_warning` tambahan di `dovecot.cf`, supaya peringatan tidak terkirim ganda.
+
+**Bila penyimpanan penuh**, surel baru ditolak pengirim dengan pesan "Mailbox is full". Pengguna dapat menghapus surel lama, mengosongkan folder Sampah dan Spam (Sampah mendapat ruang tambahan 50 MB agar penghapusan tetap bisa dilakukan), atau admin menaikkan kuota lewat panel.
+
+**Belum diuji:** semua ini ditulis dari dokumentasi dan kode sumber DMS 17.0.0 dan Roundcube 1.7.7. Tidak ada Dovecot atau Roundcube yang dijalankan saat pembuatannya. Setelah deploy, periksa `doveadm quota get`, tampilan batang di webmail, dan kirim surel uji sampai 80% untuk melihat peringatan.
 
 ## 6. Alias dan penerusan
 
@@ -190,7 +212,7 @@ Saat login pertama panel meminta mendaftarkan 2FA (TOTP): pindai kode QR atau ma
 | Kelola admin panel | Menu **Admin** (superadmin): tambah admin, reset 2FA |
 | Log audit | Menu **Audit** (superadmin). Semua login, perubahan akun, dan reset tercatat di `data/admin/audit.log` (password tidak pernah dicatat) |
 
-Pemakaian penyimpanan dibaca dari `maildirsize` Dovecot (aktif karena `ENABLE_QUOTAS=1`), dengan penelusuran folder sebagai cadangan untuk akun yang belum punya berkas itu.
+Pemakaian penyimpanan dibaca dari `maildirsize` bila ada, dan bila tidak ada panel menelusuri folder surel akun. DMS 17 memakai Dovecot 2.4 dengan `quota_driver = count`, yang tidak membuat `maildirsize`, jadi pada DMS 17 yang dipakai adalah penelusuran folder (belum diuji pada server nyata).
 
 ### Mengubah kuota
 

@@ -255,7 +255,7 @@ Alternatif yang ditolak: `docker.sock` (setara root di host, dan memberi kendali
 
 **Kontrol autentikasi:** password admin di-hash dengan scrypt, 2FA TOTP wajib didaftarkan pada login pertama, sesi di cookie `__Host-sid` (Secure, HttpOnly, SameSite), peran `superadmin` dan `helpdesk`, dan percobaan login dibatasi. Pembatasan IP lewat `ADMIN_ALLOW`.
 
-**CSRF, CSP, dan header:** setiap permintaan POST membawa token CSRF. CSP `default-src 'none'` dengan skrip dan gaya hanya dari `'self'` (tanpa inline), `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `X-Robots-Tag: noindex`, HSTS dari Caddy. Aplikasi hanya memakai pustaka standar Python (tanpa dependensi pihak ketiga yang harus ditambal), tidak memakai `subprocess`, dan `dms_store` hanya membuka tiga berkas dengan nama tetap di `/dms` (tidak ada uji otomatis khusus untuk memastikan hal ini).
+**CSRF, CSP, dan header:** setiap permintaan POST membawa token CSRF. CSP `default-src 'none'` dengan skrip dan gaya hanya dari `'self'` (tanpa inline), `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `X-Robots-Tag: noindex`, HSTS dari Caddy. Aplikasi hanya memakai pustaka standar Python (tanpa dependensi pihak ketiga yang harus ditambal), tidak memakai `subprocess`, dan `dms_store` hanya membuka tiga berkas dengan nama tetap di `/dms`: `postfix-accounts.cf`, `dovecot-quotas.cf`, dan `postfix-virtual.cf`. Hal ini diuji otomatis (`admin/tests/test_dms_files.py`): semua operasi store dijalankan dengan `open`, `os.open`, `os.replace`, dan `tempfile.mkstemp` dipantau, lalu diperiksa bahwa tidak ada berkas lain di folder DMS yang dibuka (berkas pancingan seperti kunci DKIM tidak tersentuh). Uji itu hanya mencakup kode `dms_store`, bukan bagian lain aplikasi.
 
 **Audit:** login, kegagalan, perubahan akun, kuota, alias, dan pengelolaan admin dicatat di `data/admin/audit.log` tanpa password. Cookie dan header Authorization tidak masuk log Caddy.
 
@@ -265,6 +265,7 @@ Alternatif yang ditolak: `docker.sock` (setara root di host, dan memberi kendali
 
 - Admin panel yang dibobol (password dan TOTP) dapat mereset password akun mana pun dan membaca surelnya lewat webmail. Karena itu 2FA, VPN atau IP allowlist, dan pemantauan log audit dianjurkan.
 - `ADMIN_ALLOW` bawaan terbuka untuk semua IP. Wajib dibatasi di produksi.
+- `config/dms/user-patches.sh` dijalankan DMS sebagai root di kontainer mailserver. Karena folder itu rw bagi panel, panel yang dibobol secara teori dapat menimpanya (atau `dovecot.cf`) dan mendapat eksekusi perintah di kontainer mailserver. Risiko ini sudah ada lewat `dovecot.cf` dan `postfix-main.cf`; `user-patches.sh` tidak menambah jenis risiko baru. Kode panel tidak menulis berkas itu.
 - Folder `config/dms` rw berarti kebocoran panel secara teori dapat membaca atau menimpa berkas lain di sana, termasuk kunci DKIM. Kode tidak melakukannya, tetapi mount tidak dapat mencegahnya.
 - Penulisan bersamaan lewat CLI DMS dan panel tidak dikunci satu sama lain.
 - Hash scrypt dan rahasia TOTP di `data/admin/admins.json` ikut backup (terenkripsi).

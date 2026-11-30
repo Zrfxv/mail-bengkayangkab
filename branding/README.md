@@ -10,7 +10,8 @@ Folder ini dipasang ke Roundcube (hanya baca) di `/var/www/html/plugins/branding
 | `Lambang_Kabupaten_Bengkayang_200.png` | Salinan web (200 x 279 px, sekitar 14 KB) yang benar-benar dimuat browser lewat `skin_logo`. | Turunan dari berkas asli di atas, yang tetap menjadi acuan (kanonik) dan arsip. Dibuat ulang dengan perintah di bagian "Ukuran file". |
 | `favicon.ico` | Ikon tab browser. Dipasang menimpa favicon Elastic lewat `docker-compose.yml`. | Dibuat dari lambang, berisi 16, 32, dan 48 px. |
 | `custom.css` | Tema: rel menu terang, sidebar, daftar pesan, halaman login, mode gelap, ponsel. | Dimuat oleh plugin `branding`. |
-| `custom.js` | Pelengkap kecil: tombol Tulis besar di sidebar, lingkaran inisial pengguna, tombol kepadatan. | Dimuat oleh plugin `branding` dari asal yang sama (`script-src 'self'` di CSP). Tanpa pustaka dan tanpa permintaan jaringan. Bila gagal dimuat, webmail tetap berfungsi. |
+| `watermark.html` | Halaman kosong di panel pratinjau (saat tidak ada pesan dipilih): lambang pudar berbayang, mengikuti mode terang dan gelap. | Dipasang menimpa `skins/elastic/watermark.html` lewat `docker-compose.yml`. Panel pratinjau adalah iframe terpisah, jadi `custom.css` tidak berlaku di sana dan gayanya ada di berkas ini. Memuat lambang dari `../../plugins/branding_assets/Lambang_Kabupaten_Bengkayang_200.png`. Perlu `docker compose up -d roundcube` setelah diubah pertama kali. |
+| `custom.js` | Pelengkap kecil: tombol Tulis besar di sidebar, lingkaran inisial pengguna, tombol kepadatan, teks dan warna peringatan kuota. | Dimuat oleh plugin `branding` dari asal yang sama (`script-src 'self'` di CSP). Tanpa pustaka dan tanpa permintaan jaringan. Bila gagal dimuat, webmail tetap berfungsi. |
 
 Folder ini dipasang hanya-baca ke `/var/www/html/plugins/branding_assets` pada kontainer Roundcube (di bawah `plugins/` agar dapat dilayani Roundcube 1.6 maupun 1.7). Cara memuat ulang setelah mengubah file ada di bagian "Memuat ulang perubahan" di bawah. Perubahan `favicon.ico` memerlukan `docker compose up -d roundcube`.
 
@@ -48,7 +49,7 @@ PY
 
 ## Palet warna
 
-Diambil dari lambang daerah. Ubah di blok `:root` pada `custom.css`.
+Diambil dari lambang daerah. Ubah di blok `:root` pada `custom.css`. Warna tombol Tulis dan kuota punya nilai sendiri di `:root` (terang) dan `html.dark-mode` (gelap).
 
 | Variabel | Nilai | Pemakaian |
 |----------|-------|-----------|
@@ -68,13 +69,14 @@ Sesudah:
 |---|---|
 | Login | Latar terang berlapis cahaya hijau dan emas, kartu bersudut 28 px dengan bayangan lembut, judul "Webmail Pemerintah Kabupaten Bengkayang", tombol masuk berbentuk pil. Garis hijau-emas di tepi atas. |
 | Rel menu kiri | Latar menyatu dengan halaman, ikon dalam "pil" yang terisi hijau muda saat dipilih (gaya Gmail). Label kecil di bawah ikon. Lambang di atas. |
-| Tombol Tulis | Pil emas besar di atas daftar folder (dibuat `custom.js`). Di layar di bawah 1201 px, atau bila JS gagal, tombol Tulis berbentuk kotak emas di rel menu. Di ponsel berupa tombol melayang emas. |
+| Tombol Tulis | Pil besar di atas daftar folder (dibuat `custom.js`). Warnanya mengikuti mode: terang = hijau lambang dengan teks putih (kontras 9,4:1) dan cincin emas, gelap = hijau gelap dengan teks emas (kontras 7,2:1). Warna diatur variabel `--compose-*` di `:root` dan `html.dark-mode`. Di layar di bawah 1201 px, atau bila JS gagal, tombol berbentuk kotak di rel menu. Di ponsel berupa tombol melayang. |
+| Kuota | Batang penyimpanan di dasar sidebar dengan teks `1,2 GB dari 2 GB (60%)`. Hijau, kuning tua mulai 80%, merah mulai 90% (`--quota-*`, terang dan gelap). Tampil hanya bila server melaporkan kuota (lihat docs/MENGELOLA-AKUN.md bagian 5a). |
 | Sidebar folder | Tanpa latar dan garis, folder berbentuk pil, folder terpilih berlatar hijau muda dan tulisan hijau tebal, jumlah belum dibaca berupa angka polos. Lingkaran inisial dan nama pengguna di atas. |
 | Daftar pesan | Disajikan sebagai kartu putih bersudut 18 px dengan bayangan. Baris belum dibaca: putih dan tebal. Baris sudah dibaca: abu-abu sangat muda. Baris tinggi 60 sampai 70 px (nyaman). |
 | Kotak cari | Pil abu-hijau muda di atas daftar, berbayang dan berbingkai hijau saat fokus. |
 | Panel baca | Kartu putih bersudut, subjek besar tipis, foto kontak bulat. |
 | Tulis surel | Kartu dengan bayangan lebih dalam dan jarak dari tepi, tombol Kirim berbentuk pil. |
-| Mode gelap | Hijau kehitaman, kartu sedikit lebih terang dari latar, tombol Tulis tetap emas. |
+| Mode gelap | Hijau kehitaman, kartu sedikit lebih terang dari latar, tombol Tulis hijau gelap bertulisan emas. |
 | Ponsel | Satu kolom penuh, tanpa kartu melayang, tombol sentuh minimal 44 px. |
 
 ### Keterbatasan yang jujur
