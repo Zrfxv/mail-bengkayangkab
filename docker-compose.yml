@@ -256,7 +256,7 @@ services:
       # data/archive dan data/mailops/state TIDAK dipasang ke panel.
       - ./data/mailops/req:/mailops/req
       - ./data/mailops/out:/mailops/out:ro
-      # Status pensiun untuk ringkasan bulanan (status.tsv) dan berkas impor/ekspor, tanpa NIP dan tanggal lahir
+      # Status pensiun untuk ringkasan bulanan (status.tsv) dan berkas impor/ekspor, tanpa NIP dan tanggal lahir utuh (tanggal pensiun mengungkap bulan dan tahun lahir)
       - ./data/pensiun:/pensiun
       - ./data/mail-logs:/var/log/mail:ro
       - ./data/admin:/data

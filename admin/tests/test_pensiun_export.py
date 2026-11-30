@@ -32,7 +32,7 @@ class ExportTest(Base):
     def test_no_personal_data_and_mode(self):
         self.put("budi", nama="Budi\tSantoso\n<x>", nip=NIP1, tgl_lahir="1985-03-17", kategori="administrasi")
         path, text = self.write(["budi"], D(2043, 2, 10))
-        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o644)
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
         self.assertNotIn(NIP1, text)
         self.assertNotIn("1985", text)
         self.assertNotIn("<", text)

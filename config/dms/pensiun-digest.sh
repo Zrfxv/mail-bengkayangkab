@@ -1,7 +1,7 @@
 #!/bin/bash
 # Ringkasan pensiun bulanan ke ADMIN_EMAIL. Dijalankan tiap jam oleh loop di user-patches.sh (kontainer mailserver),
 # tetapi mengirim paling banyak SATU surel per bulan. Sumber data: status.tsv yang ditulis panel admin
-# (admin/app/pensiun_export.py), dipasang ro di /var/pensiun. Berkas itu tidak memuat NIP maupun tanggal lahir.
+# (admin/app/pensiun_export.py), dipasang ro di /var/pensiun. Berkas itu tidak memuat NIP maupun tanggal lahir utuh, tetapi tanggal pensiunnya mengungkap bulan dan tahun lahir (mode 0600, dibaca root).
 #
 # Dikirim bila: PENSIUN_DIGEST_ENABLED dan ALERTS_ENABLED tidak 0, tanggal hari ini >= PENSIUN_DIGEST_DAY (1..28,
 # bawaan 1; terlewat tetap dikirim selama bulan itu), bulan ini belum tercatat, dan status.tsv tidak lebih tua dari

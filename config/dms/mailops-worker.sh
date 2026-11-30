@@ -82,6 +82,19 @@ chmod 0755 "$BASE" "$OUT" 2>/dev/null
 chmod 0700 "$STATE" "$JOBS" 2>/dev/null
 umask 077
 
+# Kunci bersama intake dan process untuk semua tulis-ulang catatan pekerjaan (flock pada fd 9).
+# Dapat bersarang: pelepasan nyata hanya saat kedalaman kembali ke 0. Pembacaan ulang + simpan harus dalam satu kunci.
+exec 9>"$STATE/.jobs.lock" || exit 1
+LOCK_DEPTH=0
+lock() {
+  if (( LOCK_DEPTH == 0 )); then flock -w 120 9 || return 1; fi
+  LOCK_DEPTH=$((LOCK_DEPTH + 1))
+}
+unlock() {
+  LOCK_DEPTH=$((LOCK_DEPTH - 1))
+  if (( LOCK_DEPTH <= 0 )); then LOCK_DEPTH=0; flock -u 9; fi
+}
+
 now() { if [[ "${MAILOPS_NOW:-}" =~ ^[0-9]{1,12}$ ]]; then echo "$MAILOPS_NOW"; else date +%s; fi; }
 clean() { local s=${1//[^A-Za-z0-9 .,:()=_-]/?}; echo "${s:0:200}"; }
 
@@ -93,12 +106,16 @@ record() {  # id status pesan
 }
 
 # ---- daftar akun ----
-accounts_has() {  # email -> 0 ada, 1 tidak ada, 2 daftar tidak terbaca (jangan menebak)
+accounts_has() {  # email -> 0 ada, 1 tidak ada, 2 daftar tidak terbaca atau tanpa baris akun (jangan menebak)
   local a
+  local seen=0
   [[ -f "$ACCOUNTS_FILE" && -r "$ACCOUNTS_FILE" ]] || return 2
   while IFS='|' read -r a _ || [[ -n "$a" ]]; do
+    [[ "${a,,}" =~ ^[^@[:space:]]+@[^@[:space:]]+$ ]] && seen=1
     [[ "${a,,}" == "$1" ]] && return 0
   done <"$ACCOUNTS_FILE"
+  # Berkas kosong atau tanpa satu pun baris akun (terpotong, sedang ditulis) bukan bukti bahwa akun sudah tiada
+  (( seen )) || return 2
   return 1
 }
 
@@ -162,16 +179,20 @@ load_job() {  # berkas -> J_* ; 0 bila valid
 }
 
 save_job() {  # tulis J_* secara atomik ke catatan milik J_email
-  local tmp
+  local tmp rc
   parse_email "$J_email" || return 1
+  lock || return 1
   J_updated=$(now)
-  tmp="$(mktemp "$JOBS/.job.XXXXXX")" || return 1
+  tmp="$(mktemp "$JOBS/.job.XXXXXX")" || { unlock; return 1; }
   {
     printf 'email=%s\nrequested=%s\narchive=%s\narchive_state=%s\narchive_file=%s\npurge_after=%s\n' \
       "$J_email" "$J_requested" "$J_archive" "$J_archive_state" "$J_archive_file" "$J_purge_after"
     printf 'state=%s\nnote=%s\nattempts=%s\nnext_try=%s\nupdated=%s\n' \
       "$J_state" "$(clean "$J_note")" "$J_attempts" "$J_next_try" "$J_updated"
-  } >"$tmp" && chmod 0600 "$tmp" && mv -f "$tmp" "$(job_path "$P_DOM" "$P_LOC")" || { rm -f -- "$tmp"; return 1; }
+  } >"$tmp" && chmod 0600 "$tmp" && mv -f "$tmp" "$(job_path "$P_DOM" "$P_LOC")"; rc=$?
+  (( rc == 0 )) || rm -f -- "$tmp"
+  unlock
+  return $rc
 }
 
 # ---- laporan ----
@@ -258,9 +279,12 @@ make_archive() {  # domain lokal
     ARCH_ERR="pembuatan arsip gagal (tar ${rcs[0]}, gzip ${rcs[1]:-?}, enkripsi ${rcs[2]:-?})"
     return 1
   fi
-  if [[ "$ENC_KIND" == plain ]] && ! gzip -t -- "$tmp" 2>/dev/null; then
-    rm -f -- "$tmp"; ARCH_ERR="arsip gzip rusak"; return 1
+  # Arsip tanpa enkripsi harus bisa dibaca penuh (gzip dan daftar isi tar). Arsip age/gpg tidak bisa diperiksa isinya
+  # di server karena kunci privat sengaja tidak ada di sini; hanya kode keluar semua tahap dan ukuran yang diperiksa.
+  if [[ "$ENC_KIND" == plain ]] && { ! gzip -t -- "$tmp" 2>/dev/null || ! tar -tzf "$tmp" >/dev/null 2>&1; }; then
+    rm -f -- "$tmp"; ARCH_ERR="arsip rusak (gzip atau daftar isi tar gagal dibaca)"; return 1
   fi
+  if (( rcs[0] == 1 )); then ENC_NOTE+="${ENC_NOTE:+, }tar melaporkan berkas berubah saat dibaca (kode 1)"; fi
   chmod 0600 "$tmp" && mv -f "$tmp" "$ARCHIVE_DIR/$out" || { rm -f -- "$tmp"; ARCH_ERR="arsip tidak bisa dipindahkan"; return 1; }
   ARCH_NAME=$out
 }
@@ -300,7 +324,7 @@ handle_cancel() {  # id email
   local id=$1 email=$2 f
   parse_email "$email" || { record "$id" gagal "alamat atau domain tidak valid"; return; }
   f="$(job_path "$P_DOM" "$P_LOC")"
-  if load_job "$f" && [[ "$J_state" == "waiting" || "$J_state" == "archiving" || "$J_state" == "failed" ]]; then
+  if load_job "$f" && [[ "$J_state" == "waiting" || "$J_state" == "archiving" || "$J_state" == "failed" || "$J_state" == "archived" ]]; then
     J_state=cancelled J_note="dibatalkan admin, data tetap"
     save_job && record "$id" ok "cancel $email" || record "$id" gagal "pembatalan tidak bisa ditulis: $email"
   else
@@ -342,7 +366,12 @@ run_intake() {
     content=${content//$'\r'/}
     rm -f -- "$f"
     processed=$((processed + 1))
-    handle "${name%.req}" "$content"
+    if lock; then
+      handle "${name%.req}" "$content"
+      unlock
+    else
+      record "${name%.req}" gagal "kunci catatan pekerjaan tidak tersedia, ulangi permintaan"
+    fi
   done
   if [[ $processed -gt 0 ]]; then
     write_reports
@@ -354,86 +383,148 @@ run_intake() {
 
 # ---- pemrosesan pekerjaan jatuh tempo (process) ----
 job_active() { [[ "$J_state" == "waiting" || "$J_state" == "archiving" || "$J_state" == "failed" ]]; }
+# archived dinilai ulang bila pembersihan kemudian dinyalakan
+job_pending() { job_active || { [[ "$J_state" == "archived" ]] && (( PURGE_ENABLED )); }; }
 
-arch_fail() {  # pesan
-  J_state=failed J_archive_state=failed J_next_try=$(($(now) + RETRY_GAP)) J_note="arsip gagal: $1"
-  save_job
-  record proses gagal "arsip $J_email: $1 (percobaan $J_attempts dari $MAX_TRIES)"
+# Muat ulang di bawah kunci. Kembali 0 dengan kunci TERPEGANG bila pekerjaan masih tertunda; selain itu kunci dilepas.
+relock_pending() {  # berkas
+  lock || return 1
+  if load_job "$1" && job_pending; then return 0; fi
+  unlock
+  return 1
 }
 
-process_job() {  # berkas
-  local f=$1 rc t arch_path
-  load_job "$f" || return
-  job_active || return
-  parse_email "$J_email" || return
-  local dom=$P_DOM loc=$P_LOC email=$J_email
-  t=$(now)
-  accounts_has "$email"; rc=$?
-  (( rc == 2 )) && return
-  if (( rc == 0 )); then
-    J_state=recreated J_note="akun dibuat ulang, data tidak dihapus"
-    save_job; record proses ok "recreated $email, data tidak dihapus"
-    return
-  fi
-
-  if [[ "$J_archive" == "1" && "$J_archive_state" != "done" ]]; then
-    (( J_attempts >= MAX_TRIES )) && return
-    (( t < J_next_try )) && return
-    J_state=archiving J_archive_state=pending J_attempts=$((J_attempts + 1)) J_note="mengarsipkan"
-    save_job || return
-    if ! make_archive "$dom" "$loc"; then arch_fail "$ARCH_ERR"; return; fi
-    # pekerjaan bisa dibatalkan atau akun dibuat ulang selama arsip berjalan lama: muat ulang
-    load_job "$f" || return
-    if ! job_active; then record proses ok "arsip $email selesai tetapi pekerjaan sudah $J_state, data tidak dihapus"; fi
-    J_archive_state=done J_archive_file=$ARCH_NAME J_attempts=0 J_next_try=0
-    if job_active; then J_state=waiting; fi
-    J_note="arsip selesai (${ENC_KIND}${ENC_NOTE:+, $ENC_NOTE})"
+arch_fail() {  # berkas pesan
+  if relock_pending "$1"; then
+    J_state=failed J_archive_state=failed J_next_try=$(($(now) + RETRY_GAP)) J_note="arsip gagal: $2"
     save_job
-    record proses ok "arsip $email: $ARCH_NAME ($ENC_KIND)${ENC_NOTE:+ $ENC_NOTE}"
-    job_active || return
+    unlock
   fi
+  record proses gagal "arsip ${J_email}: $2 (percobaan $J_attempts dari $MAX_TRIES)"
+}
 
-  if (( ! PURGE_ENABLED )); then
-    if [[ "$J_archive" == "1" && "$J_archive_state" == "done" ]]; then
-      J_state=archived J_note="arsip selesai, data dibiarkan (MAILBOX_PURGE_ENABLED=0)"
-      save_job
-    fi
-    return
+# Hapus kotak surel. Seluruh keputusan diambil di bawah kunci setelah memuat ulang catatan, jadi pembatalan yang
+# masuk sebelumnya selalu menang. Kotak surel diganti nama dulu ke saudara ".purge-*" (satu langkah atomik di
+# direktori yang sama), jalurnya diperiksa ulang, baru dihapus di luar kunci.
+purge_job() {  # berkas
+  local f=$1 rc t arch_path email dom loc tomb real
+  relock_pending "$f" || return
+  t=$(now)
+  parse_email "$J_email" || { unlock; return; }
+  dom=$P_DOM loc=$P_LOC email=$J_email
+  if (( J_purge_after == 0 )); then
+    # dicatat saat pembersihan mati: masa tenggang dimulai sekarang, bukan langsung
+    J_purge_after=$((t + GRACE_DAYS * 86400)) J_state=waiting J_note="pembersihan dinyalakan, menunggu masa tenggang"
+    save_job; unlock; return
   fi
-  (( t < J_purge_after )) && return
-  [[ "$J_state" == "failed" ]] && (( t < J_next_try )) && return
+  if (( t < J_purge_after )) || { [[ "$J_state" == "failed" ]] && (( t < J_next_try )); }; then unlock; return; fi
 
   # Hapus hanya bila arsip yang diminta benar-benar ada
   if [[ "$J_archive" == "1" ]]; then
     arch_path="$ARCHIVE_DIR/$J_archive_file"
     if [[ -z "$J_archive_file" || ! -f "$arch_path" || -L "$arch_path" || ! -s "$arch_path" ]]; then
       J_state=failed J_archive_state=failed J_attempts=0 J_next_try=0 J_note="arsip hilang, data tidak dihapus"
-      save_job; record proses gagal "arsip $email hilang, data tidak dihapus"
+      save_job; unlock; record proses gagal "arsip $email hilang, data tidak dihapus"
       return
     fi
   fi
   # Periksa ulang akun dan jalur tepat sebelum hapus (bukan hanya saat permintaan)
   accounts_has "$email"; rc=$?
-  (( rc == 1 )) || return
+  if (( rc != 1 )); then unlock; return; fi
   safe_mailbox_dir "$dom" "$loc"; rc=$?
   if (( rc == 2 )); then
     J_state=purged J_note="kotak surel sudah tidak ada"
-    save_job; record proses ok "purged $email, kotak surel sudah tidak ada"
+    save_job; unlock; record proses ok "purged $email, kotak surel sudah tidak ada"
     return
   fi
   if (( rc != 0 )); then
     J_state=failed J_next_try=$((t + RETRY_GAP)) J_note="jalur kotak surel tidak aman, data tidak dihapus"
-    save_job; record proses gagal "$email: jalur kotak surel tidak aman, data tidak dihapus"
+    save_job; unlock; record proses gagal "$email: jalur kotak surel tidak aman, data tidak dihapus"
     return
   fi
-  rm -rf --one-file-system -- "$BOX" 2>/dev/null
-  if [[ -e "$BOX" || -L "$BOX" ]]; then
-    J_state=failed J_next_try=$((t + RETRY_GAP)) J_note="penghapusan belum tuntas"
-    save_job; record proses gagal "$email: penghapusan belum tuntas"
+  tomb="$(dirname "$BOX")/.purge-$(date +%s)-$$-$RANDOM"
+  if ! mv -T -- "$BOX" "$tomb" 2>/dev/null; then
+    J_state=failed J_next_try=$((t + RETRY_GAP)) J_note="kotak surel tidak bisa dipindahkan untuk dihapus"
+    save_job; unlock; record proses gagal "$email: kotak surel tidak bisa dipindahkan untuk dihapus"
+    return
+  fi
+  real="$(realpath -e -- "$tomb" 2>/dev/null)" || real=""
+  if [[ "$real" != "$tomb" || -L "$tomb" || ! -d "$tomb" ]]; then
+    # bukan direktori biasa di tempat yang diharapkan: kembalikan, jangan hapus apa pun
+    mv -T -- "$tomb" "$BOX" 2>/dev/null
+    J_state=failed J_next_try=$((t + RETRY_GAP)) J_note="jalur kotak surel berubah, data tidak dihapus"
+    save_job; unlock; record proses gagal "$email: jalur kotak surel berubah, data tidak dihapus"
     return
   fi
   J_state=purged J_note="kotak surel dihapus"
-  save_job; record proses ok "purged $email"
+  save_job; unlock
+  rm -rf --one-file-system -- "$tomb" 2>/dev/null
+  if [[ -e "$tomb" ]]; then
+    record proses gagal "$email: sisa penghapusan akan dibersihkan pada putaran berikutnya"
+  else
+    record proses ok "purged $email"
+  fi
+}
+
+# Sisa ".purge-*" dari penghapusan yang terputus (kotak surel sudah tidak terlihat oleh Dovecot)
+sweep_tombs() {
+  local d
+  for d in "$MAIL_ROOT/$DOMAIN"/.purge-*; do
+    [[ -d "$d" && ! -L "$d" ]] || continue
+    rm -rf --one-file-system -- "$d" 2>/dev/null
+  done
+}
+
+process_job() {  # berkas
+  local f=$1 rc t
+  load_job "$f" || return
+  job_pending || return
+  parse_email "$J_email" || return
+  local dom=$P_DOM loc=$P_LOC email=$J_email
+  t=$(now)
+  accounts_has "$email"; rc=$?
+  (( rc == 2 )) && return
+  if (( rc == 0 )); then
+    if relock_pending "$f"; then
+      J_state=recreated J_note="akun dibuat ulang, data tidak dihapus"
+      save_job; unlock; record proses ok "recreated $email, data tidak dihapus"
+    fi
+    return
+  fi
+
+  if [[ "$J_archive" == "1" && "$J_archive_state" != "done" ]]; then
+    (( J_attempts >= MAX_TRIES )) && return
+    (( t < J_next_try )) && return
+    relock_pending "$f" || return
+    J_state=archiving J_archive_state=pending J_attempts=$((J_attempts + 1)) J_note="mengarsipkan"
+    save_job || { unlock; return; }
+    unlock
+    if ! make_archive "$dom" "$loc"; then arch_fail "$f" "$ARCH_ERR"; return; fi
+    # pekerjaan bisa dibatalkan atau akun dibuat ulang selama arsip berjalan lama: muat ulang di bawah kunci
+    lock || return
+    if ! load_job "$f"; then unlock; return; fi
+    if ! job_active; then record proses ok "arsip $email selesai tetapi pekerjaan sudah $J_state, data tidak dihapus"; fi
+    J_archive_state=done J_archive_file=$ARCH_NAME J_attempts=0 J_next_try=0
+    if job_active; then J_state=waiting; fi
+    J_note="arsip selesai (${ENC_KIND}${ENC_NOTE:+, $ENC_NOTE})"
+    save_job
+    local active=0
+    job_active && active=1
+    unlock
+    record proses ok "arsip $email: $ARCH_NAME ($ENC_KIND)${ENC_NOTE:+ $ENC_NOTE}"
+    (( active )) || return
+  fi
+
+  if (( ! PURGE_ENABLED )); then
+    if relock_pending "$f" && [[ "$J_archive" == "1" && "$J_archive_state" == "done" && "$J_state" != "archived" ]]; then
+      J_state=archived J_purge_after=0 J_note="arsip selesai, data dibiarkan (MAILBOX_PURGE_ENABLED=0)"
+      save_job
+      unlock
+    elif (( LOCK_DEPTH > 0 )); then unlock
+    fi
+    return
+  fi
+  purge_job "$f"
 }
 
 prune_jobs() {
@@ -442,9 +533,14 @@ prune_jobs() {
   for f in "$JOBS"/*.job; do
     [[ -e "$f" ]] || continue
     load_job "$f" || continue
+    # archived tidak dipangkas: bisa dinilai ulang bila pembersihan dinyalakan kemudian
     case "$J_state" in
-      purged|cancelled|recreated|archived)
-        (( t - J_updated > KEEP_DONE )) && rm -f -- "$f" ;;
+      purged|cancelled|recreated)
+        if (( t - J_updated > KEEP_DONE )) && lock; then
+          # muat ulang di bawah kunci: catatan yang diubah intake sejak tadi tidak boleh terhapus
+          load_job "$f" && [[ "$J_state" =~ ^(purged|cancelled|recreated)$ ]] && (( t - J_updated > KEEP_DONE )) && rm -f -- "$f"
+          unlock
+        fi ;;
     esac
   done
 }
@@ -452,6 +548,7 @@ prune_jobs() {
 case "$MODE" in
   intake) run_intake ;;
   process)
+    sweep_tombs
     for jf in "$JOBS"/*.job; do
       [[ -e "$jf" ]] || continue
       process_job "$jf"

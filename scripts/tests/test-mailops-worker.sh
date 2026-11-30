@@ -386,4 +386,107 @@ printf 'email=budi@%s\nstate=waiting\npurge_after=0; touch %s/pwned\n' "$DOM" "$
 MAILOPS_NOW=$((T0 + 100)) process
 assert_intact budi siti sentinel2
 [[ ! -e "$tmp/w/pwned" ]] || fail "isi catatan dieksekusi"
+
+# --- daftar akun kosong atau tanpa baris akun = "tidak diketahui": tidak boleh menghapus ---
+for content in "" "bukan-baris-akun" "|{SHA512-CRYPT}x"; do
+  setup
+  req "retire budi@$DOM 0"; intake
+  printf '%s' "$content" >"$tmp/w/accounts.cf"
+  MAILOPS_NOW=$((T0 + 31 * DAY)) process
+  assert_intact budi siti sentinel2
+  [[ $(jobval budi state) == waiting ]] || fail "daftar akun tak berguna ('$content') tidak boleh mengubah pekerjaan"
+done
+setup
+printf '' >"$tmp/w/accounts.cf"
+req "retire budi@$DOM 0"; intake
+no_jobs
+grep -q 'daftar akun tidak terbaca' "$tmp/w/ops/out/results.tsv" || fail "retire dengan daftar akun kosong harus ditolak"
+setup
+req "retire budi@$DOM 0"; intake
+MAILOPS_NOW=$((T0 + 31 * DAY)) process
+[[ ! -e "$(mbox budi)" ]] || fail "dengan daftar akun sehat, budi harus dihapus"
+assert_intact siti sentinel2
+ls -d "$tmp/w/mail/$DOM"/.purge-* 2>/dev/null && fail "sisa .purge-* tertinggal"
+
+# --- pembatalan yang masuk tepat sebelum hapus (pekerjaan dimuat ulang di bawah kunci) ---
+setup
+req "retire budi@$DOM 0"; intake
+mkdir -p "$tmp/fakeflock"
+realflock=$(command -v flock)
+cat >"$tmp/fakeflock/flock" <<EOS
+#!/bin/bash
+if [[ ! -e "$tmp/flock.done" && "\$1" == "-w" ]]; then
+  : >"$tmp/flock.done"
+  sed -i 's/^state=.*/state=cancelled/' "$(job budi)"
+fi
+exec "$realflock" "\$@"
+EOS
+chmod +x "$tmp/fakeflock/flock"
+rm -f "$tmp/flock.done"
+PATH="$tmp/fakeflock:$PATH" MAILOPS_NOW=$((T0 + 31 * DAY)) process
+[[ -e "$tmp/flock.done" ]] || fail "pembatalan palsu tidak terpicu"
+assert_intact budi siti sentinel2
+[[ $(jobval budi state) == cancelled ]] || fail "pembatalan yang masuk sebelum hapus harus menang: $(jobval budi state)"
+
+# --- kunci dilepas: intake menunggu kunci yang dipegang (tidak menimpa) ---
+setup
+req "retire budi@$DOM 0"; intake
+exec 8>"$tmp/w/ops/state/.jobs.lock"; flock 8
+req "cancel budi@$DOM"
+( sleep 1; flock -u 8 ) &
+bash "$W" intake 2>/dev/null
+wait
+exec 8>&-
+[[ $(jobval budi state) == cancelled ]] || fail "cancel setelah kunci dilepas harus berhasil"
+
+# --- tar: kode keluar lebih dari 1 gagal, kode 1 ditoleransi dan dicatat ---
+realtar=$(command -v tar)
+mkdir -p "$tmp/faketar"
+printf '#!/bin/sh\ncat >/dev/null 2>&1 </dev/null; echo "tar: boom" >&2; exit 2\n' >"$tmp/faketar/tar"
+chmod +x "$tmp/faketar/tar"
+setup
+req "retire budi@$DOM 1"; intake
+PATH="$tmp/faketar:$PATH" MAILOPS_NOW=$((T0 + 31 * DAY)) process
+assert_intact budi siti sentinel2
+[[ $(jobval budi archive_state) == failed ]] || fail "tar kode 2 harus menggagalkan arsip"
+[[ -z "$(ls "$tmp/w/arch" 2>/dev/null)" ]] || fail "arsip gagal tidak boleh tersisa: $(ls "$tmp/w/arch")"
+printf '#!/bin/sh\n"%s" "$@"; rc=$?; case "$*" in *-cf*) [ $rc -eq 0 ] && exit 1;; esac; exit $rc\n' "$realtar" >"$tmp/faketar/tar"
+setup
+req "retire budi@$DOM 1"; intake
+PATH="$tmp/faketar:$PATH" MAILOPS_NOW=$((T0 + 1)) process
+[[ $(jobval budi archive_state) == done ]] || fail "tar kode 1 harus ditoleransi: $(jobval budi note)"
+grep -q 'kode 1' "$(job budi)" || fail "tar kode 1 harus dicatat di catatan"
+# arsip tanpa enkripsi yang rusak (bukan gzip) ditolak oleh pemeriksaan isi
+printf '#!/bin/sh\ncase "$1" in -t) exec "%s" "$@";; esac\ncat >/dev/null; printf "bukan gzip"\n' "$(command -v gzip)" >"$tmp/faketar/gzip"
+chmod +x "$tmp/faketar/gzip"
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$realtar" >"$tmp/faketar/tar"
+setup
+req "retire budi@$DOM 1"; intake
+PATH="$tmp/faketar:$PATH" MAILOPS_NOW=$((T0 + 1)) process
+[[ $(jobval budi archive_state) == failed ]] || fail "arsip rusak harus ditolak"
+assert_intact budi
+
+# --- archived dinilai ulang saat pembersihan dinyalakan: masa tenggang dimulai saat itu, lalu dihapus ---
+setup
+req "retire budi@$DOM 1"
+MAILBOX_PURGE_ENABLED=0 intake
+MAILBOX_PURGE_ENABLED=0 MAILOPS_NOW=$((T0 + 100 * DAY)) process
+[[ $(jobval budi state) == archived ]] || fail "harus archived saat purge mati"
+MAILOPS_NOW=$((T0 + 200 * DAY)) process
+assert_intact budi
+[[ $(jobval budi state) == waiting ]] || fail "archived harus menjadi waiting saat purge dinyalakan"
+[[ $(jobval budi purge_after) == $((T0 + 230 * DAY)) ]] || fail "masa tenggang harus mulai saat dinyalakan: $(jobval budi purge_after)"
+MAILOPS_NOW=$((T0 + 229 * DAY)) process
+[[ -d "$(mbox budi)" ]] || fail "dihapus sebelum masa tenggang baru berakhir"
+MAILOPS_NOW=$((T0 + 231 * DAY)) process
+[[ ! -e "$(mbox budi)" ]] || fail "archived harus dihapus setelah masa tenggang baru"
+assert_intact siti sentinel2
+# archived tidak dipangkas oleh prune
+setup
+req "retire budi@$DOM 1"
+MAILBOX_PURGE_ENABLED=0 intake
+MAILBOX_PURGE_ENABLED=0 MAILOPS_NOW=$((T0 + 100 * DAY)) process
+MAILBOX_PURGE_ENABLED=0 MAILOPS_NOW=$((T0 + 400 * DAY)) process
+[[ -e "$(job budi)" ]] || fail "archived tidak boleh dipangkas"
+
 echo "OK"

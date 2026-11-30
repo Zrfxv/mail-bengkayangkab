@@ -49,7 +49,7 @@ chmod 755 data/holdq data/holdq/req data/holdq/out data/holdq/status
 
 # Arsip dan pembersihan kotak surel: panel menaruh permintaan di data/mailops/req (milik UID panel) dan membaca laporan
 # di data/mailops/out (root). data/mailops/state (catatan pekerjaan) dan data/archive (arsip surel) hanya root, 700,
-# dan tidak dipasang ke panel. data/pensiun: status.tsv ditulis panel (tanpa NIP dan tanggal lahir), dibaca mailserver ro.
+# dan tidak dipasang ke panel. data/pensiun: status.tsv ditulis panel (mode 0600, tanpa NIP dan tanggal lahir utuh), dibaca root di mailserver.
 # Lihat config/dms/mailops-worker.sh.
 chown root:root data/mailops data/mailops/out data/mailops/state data/archive || fail "Gagal chown data/mailops."
 chown "$admin_uid:$admin_gid" data/mailops/req data/pensiun || fail "Gagal chown data/mailops/req dan data/pensiun."

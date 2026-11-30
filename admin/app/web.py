@@ -281,14 +281,24 @@ class App:
             sys.stderr.write("ekspor status pensiun gagal: %s\n" % type(ex).__name__)
             return False
 
-    def maintenance_loop(self, interval=3600, stop=None):
-        """Ekspor status pensiun saat mulai dan tiap interval; pangkas audit sekali sehari. Utas latar serve()."""
+    def maintenance_loop(self, interval=3600, stop=None, tick=300):
+        """Utas latar serve(). Tiap `tick` detik buang pratinjau impor yang kedaluwarsa (berisi NIP dan tanggal lahir,
+        tidak boleh menumpuk di disk bila tidak pernah diterapkan). Tiap `interval` detik ekspor status pensiun,
+        dan sekali sehari pangkas audit. Saat mulai: buang pratinjau lama dan ekspor."""
+        tick = max(1, min(tick, interval))
+        per_export = max(1, interval // tick)
         last = time.time()
+        n = 0
+        self._import_purge()
         self.export_pensiun()
         while not (stop and stop.is_set()):
-            time.sleep(interval) if stop is None else stop.wait(interval)
+            time.sleep(tick) if stop is None else stop.wait(tick)
             if stop and stop.is_set():
                 break
+            self._import_purge()
+            n += 1
+            if n % per_export:
+                continue
             self.export_pensiun()
             if time.time() - last >= 86400:
                 last = time.time()
@@ -772,7 +782,7 @@ class App:
         return os.path.join(self.cfg.data_dir, "import-%s.json" % iid)
 
     def _import_purge(self, now=None):
-        """Buang berkas pratinjau yang sudah kedaluwarsa (dipanggil saat pratinjau baru dibuat)."""
+        """Buang berkas pratinjau yang sudah kedaluwarsa (saat pratinjau baru dibuat dan oleh maintenance_loop tiap beberapa menit)."""
         now = time.time() if now is None else now
         try:
             names = os.listdir(self.cfg.data_dir)

@@ -219,10 +219,25 @@ class WebTest(unittest.TestCase):
         self.app.export_pensiun = lambda: calls.append(1)
         stop = threading.Event()
         waits = []
-        stop.wait = lambda t: (waits.append(t), len(waits) >= 3 and stop.set())[0]
+        stop.wait = lambda t: (waits.append(t), len(waits) >= 25 and stop.set())[0]
         self.app.maintenance_loop(interval=3600, stop=stop)
-        self.assertEqual(waits, [3600, 3600, 3600])
-        self.assertEqual(len(calls), 3)  # saat mulai + dua putaran per jam (putaran ketiga berhenti)
+        self.assertEqual(waits, [300] * 25)
+        self.assertEqual(len(calls), 3)  # saat mulai + putaran ke-12 dan ke-24 (jam pertama dan kedua)
+
+    def test_maintenance_loop_purges_expired_import_previews(self):
+        old = os.path.join(self.cfg.data_dir, "import-%s.json" % ("b" * 32))
+        new = os.path.join(self.cfg.data_dir, "import-%s.json" % ("c" * 32))
+        for path in (old, new):
+            with open(path, "w") as f:
+                f.write("{}")
+        past = time.time() - 16 * 60
+        os.utime(old, (past, past))
+        self.app.export_pensiun = lambda: None
+        stop = threading.Event()
+        stop.wait = lambda t: stop.set()
+        self.app.maintenance_loop(interval=3600, stop=stop)
+        self.assertFalse(os.path.exists(old))
+        self.assertTrue(os.path.exists(new))  # belum 15 menit
 
     def test_pensiun_export_failure_is_silent(self):
         self.cfg.pensiun_dir = os.path.join(self.tmp, "tidak-ada")

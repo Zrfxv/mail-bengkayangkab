@@ -1,6 +1,6 @@
 """Ekspor status pegawai ke <pensiun_dir>/status.tsv untuk ringkasan bulanan (config/dms/pensiun-digest.sh).
 
-Format (0644, tanpa NIP dan tanpa tanggal lahir, hanya akun yang masih ada):
+Format (0600, tanpa NIP dan tanpa tanggal lahir utuh, hanya akun yang masih ada; tanggal pensiun tetap mengungkap bulan dan tahun lahir):
   #generated<TAB>epoch
   #belum_diisi<TAB>N
   email<TAB>status<TAB>YYYY-MM-DD<TAB>nama
@@ -56,9 +56,9 @@ def build(cfg, accounts, store, cats, today, now=None):
 
 
 def tulis_status(cfg, accounts, store, today=None, now=None):
-    """Tulis status.tsv atomik 0644. Mengembalikan jalur berkas."""
+    """Tulis status.tsv atomik 0600 (pembaca sah hanya root di mailserver, yang membaca apa pun modenya). Mengembalikan jalur berkas."""
     today = today or datetime.date.today()
     cats = employees.load_categories(cfg.data_dir)
     path = os.path.join(cfg.pensiun_dir, "status.tsv")
-    atomic_write(path, build(cfg, accounts, store, cats, today, now), 0o644)
+    atomic_write(path, build(cfg, accounts, store, cats, today, now), 0o600)
     return path

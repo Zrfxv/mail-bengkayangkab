@@ -46,11 +46,13 @@ Berkas: `data/admin/employees.json` (di kontainer `/data/employees.json`), mode 
 
 Privasi:
 
-- NIP dan tanggal lahir adalah data pribadi. Keduanya tidak ditulis ke log audit, log aplikasi, maupun berkas yang dibaca mailserver. Audit mencatat email dan nama kolom yang berubah, bukan nilainya.
+- NIP dan tanggal lahir adalah data pribadi. Keduanya tidak ditulis ke log audit, log aplikasi, maupun berkas yang dibaca mailserver. Batasannya: tanggal pensiun adalah data turunan dan mengungkap bulan serta tahun lahir (dengan `PENSIUN_CONVENTION=tanggal_lahir`, tanggal dan bulan lahir persisnya, ditambah BUP yang terlihat). Tanggal itu tampil bagi helpdesk di halaman Pensiun dan halaman akun (helpdesk memang perlu tahu siapa yang akan pensiun), ada di `status.tsv`, dan dikirim dalam ringkasan bulanan ke `ADMIN_EMAIL`. Bila helpdesk tidak boleh mengetahui bulan lahir, jangan beri peran helpdesk akses ke panel ini. Panel tidak menyembunyikan tanggal pensiun dari helpdesk: itu dijustifikasi karena fungsinya adalah pemantauan pensiun.
+- Pencarian NIP memakai kueri URL `/accounts?q=...`. Caddy tidak mencatat parameter `q` maupun header Referer di log akses host admin (lihat `config/caddy/Caddyfile`), tetapi NIP yang diketik tetap tersimpan di riwayat peramban dan bisa terlihat di bilah alamat. Hapus riwayat bila memakai komputer bersama.
+- Pratinjau impor CSV (berisi NIP dan tanggal lahir) disimpan di `data/admin/import-<id>.json` (0600) paling lama 15 menit; panel membuang yang kedaluwarsa tiap 5 menit, juga bila tidak pernah diterapkan. Audit mencatat email dan nama kolom yang berubah, bukan nilainya.
 - Hanya superadmin yang dapat mengubah data pegawai, memakai NIP untuk pencarian, dan melihat NIP serta tanggal lahir utuh. Helpdesk melihat nama, jenis, dan status; NIP tampil 4 digit pertama dan sisanya `*`, tanggal lahir tampil `****-**-**`. Penyamaran dilakukan di server.
 - Data pegawai ikut dihapus saat akunnya dihapus (dicatat di audit sebagai `hapus_pegawai`).
 - `data/admin` ikut dalam `scripts/backup.sh`, jadi `employees.json` berada di backup. Backup sudah terenkripsi dengan kunci publik, tetapi perlakukan salinannya sebagai data pribadi.
-- Mailserver hanya menerima `status.tsv` (email, status, tanggal, nama) tanpa NIP dan tanggal lahir.
+- Mailserver hanya menerima `status.tsv` (email, status, tanggal, nama) tanpa NIP dan tanggal lahir utuh. Berkas itu 0600 milik UID panel; satu-satunya pembacanya adalah proses ringkasan bulanan yang berjalan sebagai root di mailserver (root membaca apa pun modenya), jadi tidak ada pembaca lain di host yang perlu akses.
 
 ## 3. Batas Usia Pensiun (BUP) dan sumbernya
 
@@ -82,6 +84,8 @@ Daftar bawaan ada di `admin/app/bup-kategori.json` dan ikut dalam image panel. S
 BUP manual (`bup_override`) bila ada, selain itu BUP kategori, selain itu tidak diketahui. Pegawai dengan BUP tidak diketahui atau tanpa tanggal lahir berstatus "Data pegawai belum diisi" (PNS tanpa data) dan tidak dihitung pensiunnya. PPPK dan non-ASN yang punya tanggal lahir dan kategori tetap dihitung BUP-nya juga, di samping akhir kontrak.
 
 ### Yang belum terverifikasi
+
+Arti "terverifikasi" di tabel BUP: isi pasal dibaca dari salinan peraturan di jdih.kemenkeu.go.id oleh pengembang (sumber yang benar-benar dibaca tercantum per kategori), bukan ditinjau secara hukum atau dicocokkan dengan pedoman BKN. Hanya kategori `lainnya` yang bertanda "perlu verifikasi" di panel, tetapi nomor pasal di tabel tetap perlu dicek ulang oleh pihak kepegawaian sebelum dijadikan dasar keputusan. Guru tidak punya kategori (tidak ada jawaban terverifikasi); panel sengaja tidak menebaknya, dan bawaan jenjang Ahli Pertama/Muda (58) bisa keliru bagi guru, jadi untuk guru isi BUP manual.
 
 Hal berikut **tidak** terverifikasi dari teks primer dan tidak dimasukkan sebagai angka bawaan. Cek sendiri ke peraturan yang berlaku atau BKN sebelum mengandalkannya:
 
@@ -142,7 +146,7 @@ Bila berkas rusak atau tidak valid, panel memakai daftar bawaan dan menampilkan 
 Kolom: `email,nama,nip,tanggal_lahir,jenis,jabatan_kategori,bup_override,akhir_kontrak`. Contoh: [contoh-data-pegawai.csv](contoh-data-pegawai.csv).
 
 - Email wajib dan harus akun yang sudah ada. Kolom kosong berarti tidak mengubah nilai yang ada (impor tidak pernah menghapus data).
-- UTF-8 dengan atau tanpa BOM, pemisah koma atau titik koma, maksimal 5000 baris dan 512 KB.
+- UTF-8 dengan atau tanpa BOM, pemisah koma atau titik koma, maksimal 5000 baris dan 512 KB. Caddy menaikkan batas isi permintaan menjadi 600 KB hanya untuk jalur `/pensiun/import`; semua jalur lain tetap 64 KB. Untuk berkas yang lebih besar pakai CLI `import-employees`.
 - Selalu dua tahap. Tahap 1 pratinjau menampilkan jumlah baris valid, galat, dan dilewati, serta galat per baris (nomor baris dan pesan, tanpa mengulang NIP). Tidak ada yang ditulis. Tahap 2 menerapkan sekaligus. Bila ada galat, hanya diterapkan jika opsi lewati baris galat dicentang.
 
 ### Dari panel
@@ -193,7 +197,7 @@ Sintaks plugin itu berbeda di Dovecot 2.4, butuh penyimpanan (dict atau berkas) 
 
 ## 8. Ringkasan bulanan ke ADMIN_EMAIL
 
-Panel menulis `data/pensiun/status.tsv` (di panel `/pensiun`, di mailserver `/var/pensiun` ro) saat data pegawai atau akun berubah dan tiap jam. Isinya hanya email, status, tanggal, dan nama akun yang masih ada, tanpa NIP dan tanggal lahir.
+Panel menulis `data/pensiun/status.tsv` (di panel `/pensiun`, di mailserver `/var/pensiun` ro) saat data pegawai atau akun berubah dan tiap jam. Isinya hanya email, status, tanggal, dan nama akun yang masih ada, tanpa NIP dan tanggal lahir utuh (tanggal pensiun tetap mengungkap bulan dan tahun lahir).
 
 `config/dms/pensiun-digest.sh` dicek tiap jam dari `user-patches.sh` dan mengirim paling banyak satu surel teks polos per bulan: akun pensiun bulan depan, sudah pensiun yang belum dihapus, kontrak berakhir atau segera, jumlah data belum diisi, dan tautan ke halaman Pensiun. Surel dikirim bila:
 
@@ -232,10 +236,13 @@ Aturan yang dijalankan skrip:
 - `retire` **ditolak** bila akunnya masih ada di `postfix-accounts.cf`, bila kotak surelnya tidak ada atau berupa simlink, atau bila pekerjaan sebelumnya masih menunggu. Penolakan hanya terlihat di tabel hasil halaman **Arsip & pembersihan**.
 - Sebelum mengarsip dan sebelum menghapus, jalur dicek: direktori domain dan kotak surel harus direktori nyata bukan simlink, dan `realpath` harus sama persis dengan `/var/mail/<domain>/<lokal>`. Penghapusan memakai `rm -rf --one-file-system` pada jalur itu, tanpa glob.
 - Arsip: `tar` lalu `gzip`, dienkripsi dengan `age` bila `BACKUP_AGE_RECIPIENT` terisi dan `age` terpasang di mailserver, atau `gpg` bila `BACKUP_GPG_RECIPIENT` terisi. Bila penerima diisi tetapi alatnya tidak ada, arsip tetap dibuat **tanpa enkripsi** dan diberi tanda `plain` serta peringatan di hasil dan catatan pekerjaan. Tanpa penerima, arsip tidak terenkripsi. Berkas ditulis `.partial` lalu di-`mv`, mode 0600.
+- Sebelum menghapus, pekerja mengambil kunci bersama (`state/.jobs.lock`), memuat ulang catatan pekerjaan, dan membatalkan penghapusan bila statusnya bukan lagi menunggu (pembatalan yang masuk lebih dulu selalu menang). Kotak surel lalu diganti nama ke `.purge-*` di direktori yang sama (satu langkah atomik), jalurnya diperiksa ulang, dan baru dihapus. Sisa `.purge-*` dari penghapusan yang terputus dibersihkan pada putaran berikutnya. Setelah penggantian nama pembatalan sudah terlambat, karena data sudah dikeluarkan dari kotak surel.
+- Daftar akun yang kosong, tidak terbaca, atau tanpa satu pun baris akun dianggap "tidak diketahui": tidak ada penghapusan dan tidak ada pekerjaan baru. Akibatnya, setelah akun TERAKHIR sebuah instalasi dihapus, penghapusan data baru berjalan bila masih ada minimal satu akun lain. Panel tidak memeriksa penurunan ukuran berkas karena penghapusan akun yang sah juga mengecilkannya.
+- Arsip tanpa enkripsi diperiksa dengan `gzip -t` dan `tar -tzf` sebelum dipakai. Arsip `age`/`gpg` tidak bisa diperiksa isinya di server (kunci privat sengaja tidak ada di sana); yang diperiksa adalah kode keluar semua tahap (tar, gzip, enkripsi) dan ukuran lebih dari 0. Kode keluar 1 dari `tar` (berkas berubah saat dibaca) ditoleransi dan dicatat di catatan pekerjaan; kode lebih dari 1 menggagalkan arsip. Karena itu pegang salinan penting sebelum masa tenggang habis, dan uji buka arsip `age`/`gpg` secara berkala dengan kunci privat Anda. Arsip tidak pernah kedaluwarsa otomatis: arsip tanpa enkripsi menumpuk di `data/archive` sampai dihapus manual.
 - Ruang kosong disk harus minimal 1,2 kali ukuran kotak surel, kalau tidak arsip gagal dengan pesan jelas.
 - Penghapusan hanya dilakukan bila arsip yang diminta berstatus selesai dan berukuran lebih dari 0. Arsip gagal menahan penghapusan. Percobaan maksimal 3 kali dengan jeda 1 jam, lalu menunggu admin (kirim permintaan arsip lagi dari panel, atau batalkan).
 - `MAILBOX_PURGE_GRACE_DAYS=0` berarti hapus segera setelah arsip selesai (atau segera bila tanpa arsip).
-- `MAILBOX_PURGE_ENABLED=0` mengembalikan perilaku 1.0: data surel dibiarkan di disk. Hanya arsip yang masih bisa diminta (pekerjaan berstatus `archived`), dan pesan hapus di panel kembali menyebut bahwa data perlu dibersihkan manual.
+- `MAILBOX_PURGE_ENABLED=0` mengembalikan perilaku 1.0: data surel dibiarkan di disk. Hanya arsip yang masih bisa diminta (pekerjaan berstatus `archived`). Bila `MAILBOX_PURGE_ENABLED=1` dinyalakan kemudian, pekerjaan `archived` dinilai ulang: masa tenggang `MAILBOX_PURGE_GRACE_DAYS` dimulai saat itu (bukan langsung hapus), dan masih bisa dibatalkan. Pesan hapus di panel kembali menyebut bahwa data perlu dibersihkan manual.
 - Bila permintaan tidak terkirim (folder `data/mailops/req` tidak dapat ditulis), akun tetap terhapus. Panel menampilkan peringatan dan mencatat `bersihkan_gagal` di audit.
 
 Audit: `hapus_akun` (dengan kata `arsip` bila diminta), `hapus_pegawai`, `arsip_diminta`, `pembersihan_diminta`, `pembersihan_batal`, `mailops_perbarui`, `bersihkan_gagal`.
