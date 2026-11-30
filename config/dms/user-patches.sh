@@ -28,6 +28,20 @@ if [[ -f "$REPORT_SRC" ]]; then
   fi
 fi
 
+# Login terakhir per akun untuk panel admin (filter "Tidak aktif"): panel tidak bisa membaca mail.log, jadi loop ini
+# merangkumnya ke /var/usage/last-login.tsv (host: data/usage). Dibatasi timeout dan dimatikan dengan LASTLOGIN_COLLECT=0.
+LL_SRC=/tmp/docker-mailserver/lastlogin-report.sh
+LL_DST=/usr/local/bin/lastlogin-report
+if [[ -f "$LL_SRC" && "${LASTLOGIN_COLLECT:-1}" != "0" ]]; then
+  if install -m 0755 -o root -g root "$LL_SRC" "$LL_DST" && mkdir -p /var/usage; then
+    setsid bash -c 'sleep 30; while true; do timeout 120 /usr/local/bin/lastlogin-report || echo "lastlogin-report gagal $(date)" >&2; sleep 300; done' \
+      </dev/null >/dev/null 2>&1 &
+    echo "user-patches: login terakhir dikumpulkan tiap 5 menit ke /var/usage/last-login.tsv"
+  else
+    echo "user-patches: gagal memasang pengumpul login terakhir" >&2
+  fi
+fi
+
 # Pembatasan kirim/terima per akun (panel admin menulis dua tabel access Postfix di config/dms).
 # DMS hanya memasang check_*_access ke main.cf bila berkasnya SUDAH ada saat start, jadi berkas dibuat di sini
 # dan pemeriksaannya dipasang idempoten (grep menjaga agar tidak ganda bila DMS sudah memasangnya).
@@ -75,6 +89,26 @@ if [[ -f "$HOLD_SRC" ]]; then
   fi
 fi
 
+# Arsip dan pembersihan kotak surel akun yang sudah dihapus (config/dms/mailops-worker.sh): panel menaruh permintaan di
+# /var/mailops/req (host: data/mailops), loop intake memprosesnya dengan daftar aksi tetap, loop process (satu-satunya
+# yang mengarsipkan dan menghapus, dikunci flock) bekerja per 60 detik. /var/mailops/state dan /var/archive hanya root (700)
+# dan tidak dipasang ke kontainer lain. MAILBOX_PURGE_ENABLED=0: pekerja tetap jalan tetapi tidak pernah menghapus data.
+MO_SRC=/tmp/docker-mailserver/mailops-worker.sh
+MO_DST=/usr/local/bin/mailops-worker
+if [[ -f "$MO_SRC" ]]; then
+  if install -m 0755 -o root -g root "$MO_SRC" "$MO_DST" \
+    && mkdir -p /var/mailops/req /var/mailops/out /var/mailops/state/jobs /var/archive \
+    && chmod 700 /var/mailops/state /var/mailops/state/jobs /var/archive; then
+    setsid bash -c 'while sleep 5; do timeout 30 /usr/local/bin/mailops-worker intake || echo "mailops-worker intake gagal $(date)" >&2; done' \
+      </dev/null >/dev/null 2>&1 &
+    setsid bash -c 'sleep 45; while true; do flock -n /var/mailops/state/.lock timeout 7200 /usr/local/bin/mailops-worker process || echo "mailops-worker process gagal atau sedang berjalan $(date)" >&2; sleep 60; done' \
+      </dev/null >/dev/null 2>&1 &
+    echo "user-patches: pekerja arsip dan pembersihan kotak surel berjalan (pembersihan ${MAILBOX_PURGE_ENABLED:-1}, tenggang ${MAILBOX_PURGE_GRACE_DAYS:-30} hari)"
+  else
+    echo "user-patches: gagal memasang pekerja arsip dan pembersihan kotak surel" >&2
+  fi
+fi
+
 # Penangguhan otomatis akun yang mengirim tidak wajar (docs/AKUN-SPAM.md). Loop ini hanya MENDETEKSI dan menulis
 # kejadian ke /var/holdq/out; panel admin yang menerapkannya ke postfix-send-access.cf (penulis tunggal, lihat autosuspend.sh).
 AS_SRC=/tmp/docker-mailserver/autosuspend.sh
@@ -105,8 +139,9 @@ fi
 
 # Sinkronisasi sertifikat otomatis (pengganti cron scripts/sync-certs.sh): salin sertifikat Caddy ke /certs tiap 10 menit
 # dan muat ulang Postfix/Dovecot bila berubah. Peringatan disk, sertifikat, dan backup ke ADMIN_EMAIL tiap 15 menit.
+# Ringkasan pensiun bulanan ke ADMIN_EMAIL (pensiun-digest) dicek tiap jam, surel paling banyak sekali per bulan.
 # Keduanya loop latar yang berhenti bersama kontainer, dibatasi timeout, dan tidak pernah menghentikan mailserver.
-for pair in "cert-sync:60:600" "stack-alerts:60:900"; do
+for pair in "cert-sync:60:600" "stack-alerts:60:900" "pensiun-digest:60:3600"; do
   IFS=: read -r name tmo every <<<"$pair"
   src="/tmp/docker-mailserver/$name.sh"
   if [[ -f "$src" ]]; then

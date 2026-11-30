@@ -6,6 +6,7 @@ from html import escape
 from urllib.parse import quote
 
 from . import qr
+from .employees import JENIS_LABEL
 
 
 def e(v):
@@ -56,8 +57,8 @@ def csrf_field(ctx):
     return '<input type="hidden" name="csrf" value="%s">' % e(ctx["csrf"])
 
 
-NAV = [("/", "Ringkasan", "any"), ("/accounts", "Akun", "any"), ("/aliases", "Alias", "super"),
-       ("/holdqueue", "Antrean tahan", "super"), ("/audit", "Audit", "super")]
+NAV = [("/", "Ringkasan", "any"), ("/accounts", "Akun", "any"), ("/pensiun", "Pensiun", "any"), ("/aliases", "Alias", "super"),
+       ("/holdqueue", "Antrean tahan", "super"), ("/mailops", "Arsip &amp; pembersihan", "super"), ("/audit", "Audit", "super")]
 THEME_BTN = '<button type="button" class="btn small ghost theme" data-theme-toggle aria-label="Ganti tema terang atau gelap" title="Ganti tema">Tema</button>'
 
 
@@ -200,6 +201,62 @@ def dashboard(ctx, d):
     return page("Ringkasan", body, ctx, "/")
 
 
+JENIS_OPTS = (("", "(belum diisi)"), ("pns", "PNS"), ("pppk", "PPPK"), ("nonasn", "Non-ASN/honorer"))
+STATUS_TEXT = {"belum_diisi": "Data pegawai belum diisi", "sudah_pensiun": "Sudah pensiun", "pensiun_segera": "Pensiun segera",
+               "kontrak_berakhir": "Kontrak berakhir", "kontrak_segera": "Kontrak segera berakhir", "aktif": "Aktif"}
+
+
+def fmt_date(d):
+    """date -> dd/mm/yyyy; '-' bila kosong."""
+    return d.strftime("%d/%m/%Y") if d else "-"
+
+
+def emp_badges(a):
+    """Lencana pegawai untuk daftar akun. Tidak memuat NIP atau tanggal lahir."""
+    out = []
+    f = a.get("flags") or []
+    if "sudah_pensiun" in f:
+        out.append('<span class="tag off">Sudah pensiun</span>')
+    elif "pensiun_segera" in f:
+        out.append('<span class="tag warn">Pensiun %s</span>' % e(fmt_date(a.get("pensiun"))))
+    if "kontrak_berakhir" in f:
+        out.append('<span class="tag off">Kontrak berakhir</span>')
+    elif "kontrak_segera" in f:
+        out.append('<span class="tag warn">Kontrak berakhir %s</span>' % e(fmt_date(a.get("kontrak"))))
+    if "belum_diisi" in f:
+        out.append('<span class="tag mute">Data pegawai belum diisi</span>')
+    if a.get("inactive") is True:
+        out.append('<span class="tag warn">Tidak aktif</span>')
+    return out
+
+
+def _note_flashes(notes):
+    return "".join('<div class="flash err" role="alert">%s</div>' % e(n) for n in notes)
+
+
+def _employee_fields(cats, rec=None):
+    """Isian data pegawai (dipakai di Tambah akun dan Kelola). Bila JS mati semua isian tetap terlihat."""
+    rec = rec or {}
+    v = lambda k: e(rec.get(k, ""))
+    jenis = "".join('<option value="%s"%s>%s</option>' % (k, " selected" if rec.get("jenis", "") == k else "", t) for k, t in JENIS_OPTS)
+    kat = '<option value="">(belum diisi)</option>' + "".join(
+        '<option value="%s"%s>%s (BUP %s)</option>' % (e(c["id"]), " selected" if rec.get("kategori", "") == c["id"] else "", e(c["label"]),
+                                                       e(c["bup"]) if c["bup"] else "isi manual") for c in cats)
+    bup_on = " checked" if rec.get("bup_override") else ""
+    return ('<div class="empgrid">'
+            '<label>Nama pegawai<input name="nama" value="%s" maxlength="100" autocomplete="off"></label>'
+            '<label>NIP (18 digit)<input name="nip" value="%s" inputmode="numeric" maxlength="18" pattern="[0-9]{18}" autocomplete="off" data-nip></label>'
+            '<label>Tanggal lahir<input name="tgl_lahir" type="date" value="%s" autocomplete="off" data-birth></label>'
+            '<label>Jenis<select name="jenis" data-jenis>%s</select></label>'
+            '<label>Kategori jabatan (menentukan BUP)<select name="kategori" data-kategori>%s</select></label>'
+            '<div data-kontrak-wrap><label>Akhir kontrak (PPPK/Non-ASN)<input name="akhir_kontrak" type="date" value="%s" data-kontrak></label></div>'
+            '</div>'
+            '<label class="check"><input type="checkbox" data-bup-toggle%s> Atur BUP manual (menimpa kategori)</label>'
+            '<div data-bup-wrap><label>BUP manual (tahun, 50 sampai 75)<input name="bup_override" value="%s" inputmode="numeric" maxlength="2" pattern="[0-9]{2}" data-bup></label></div>'
+            '<p class="muted">Semua isian opsional. Tanggal lahir terisi otomatis dari 8 digit pertama NIP. Data ini pribadi: tidak masuk log dan tidak dikirim ke mailserver.</p>'
+            ) % (v("nama"), v("nip"), v("tgl_lahir"), jenis, kat, v("akhir_kontrak"), bup_on, v("bup_override"))
+
+
 def _aurl(d, **over):
     v = {"q": d["q"], "filter": d["filter"], "sort": d["sort"], "dir": d["dir"], "page": d["page"]}
     v.update(over)
@@ -234,12 +291,16 @@ def accounts_page(ctx, d):
             badges.append('<span class="tag off">Kuota penuh</span>')
         elif st == "near":
             badges.append('<span class="tag warn">Kuota hampir penuh</span>')
+        badges += emp_badges(a)
         restrict = " ".join(badges) or '<span class="muted">Tidak ada</span>'
         status = '<span class="tag off">nonaktif</span>' if a["disabled"] else '<span class="tag on">aktif</span>'
+        who = ""
+        if a.get("nama") or a.get("jenis"):
+            who = '<div class="empname">%s%s</div>' % (e(a.get("nama") or "-"), (' <span class="muted">(%s)</span>' % e(JENIS_LABEL.get(a["jenis"], ""))) if a.get("jenis") else "")
         aliases = ", ".join(e(x) for x in a["aliases"]) or "-"
         detail = ('<details class="detail"><summary>%s</summary><dl><dt>Kuota</dt><dd>%s</dd><dt>Status</dt><dd>%s</dd>'
-                  '<dt>Login terakhir</dt><dd>%s</dd><dt>Alias menuju akun ini</dt><dd>%s</dd></dl></details>') % (
-            e(a["email"]), e(fmt_quota(a["quota"])), status, e(a["last"] or "-"), aliases)
+                  '<dt>Login terakhir</dt><dd>%s</dd><dt>Alias menuju akun ini</dt><dd>%s</dd></dl></details>%s') % (
+            e(a["email"]), e(fmt_quota(a["quota"])), status, e(a["last"] or "-"), aliases, who)
         chk = ('<td class="sel"><input type="checkbox" name="emails" value="%s" aria-label="Pilih %s" data-row-check></td>' % (e(a["email"]), e(a["email"]))) if sup else ""
         rows.append('<tr>%s<td data-label="Akun @ Domain">%s</td><td data-label="Pembatasan / Status">%s</td>'
                     '<td data-label="Penyimpanan">%s</td><td data-label="Login terakhir">%s</td>'
@@ -257,7 +318,9 @@ def accounts_page(ctx, d):
             lnk(d["page"] + 1, "Berikutnya") if d["page"] < d["pages"] else "", d["page"], d["pages"])
     tabs = "".join('<a class="tab%s" href="%s">%s <span class="count">%d</span></a>' % (
         " on" if d["filter"] == k else "", _aurl(d, filter=k, page=1), label, d["counts"][k])
-        for k, label in (("all", "Semua"), ("limited", "Terbatas"), ("off", "Nonaktif"), ("near", "Kuota hampir penuh"), ("full", "Kuota penuh")))
+        for k, label in (("all", "Semua"), ("limited", "Terbatas"), ("off", "Nonaktif"), ("near", "Kuota hampir penuh"), ("full", "Kuota penuh"),
+                         ("pensiun_segera", "Pensiun segera"), ("sudah_pensiun", "Sudah pensiun"), ("kontrak", "Kontrak berakhir"),
+                         ("belum_diisi", "Data belum diisi"), ("tidak_aktif", "Tidak aktif")))
     flip = "asc" if d["dir"] == "desc" and d["sort"] == "email" else "desc"
     arrow = (" &#9650;" if d["dir"] == "asc" else " &#9660;") if d["sort"] == "email" else ""
     sel_h = '<th class="sel"><input type="checkbox" data-check-all aria-label="Pilih semua"></th>' if sup else ""
@@ -270,22 +333,50 @@ def accounts_page(ctx, d):
     if sup:
         table = ('<form method="post" action="/accounts/bulk-delete">%s%s<div class="bulk"><button class="btn small danger" type="submit">Hapus yang dipilih</button>'
                  '<span class="muted">Anda akan diminta konfirmasi sebelum akun dihapus.</span></div></form>') % (csrf_field(ctx), table)
+    ph = "Cari email, nama pegawai atau NIP" if sup else "Cari email atau nama pegawai"
+    sortbar = '<p class="sortbar muted">Urutkan: %s</p>' % " ".join(
+        ("<strong>%s</strong>" % label) if d["sort"] == k else '<a href="%s">%s</a>' % (_aurl(d, sort=k, dir=dd, page=1), label)
+        for k, label, dd in (("email", "Email", "asc"), ("usage", "Pemakaian", "desc"), ("pensiun", "Tanggal pensiun", "asc")))
+    notice = _note_flashes(d.get("notes") or [])
+    if d["filter"] == "tidak_aktif" or d.get("inactive_unknown"):
+        days = d.get("inactive_days", 180)
+        if d.get("last_state") == "missing":
+            notice += ('<div class="flash err" role="alert">Sumber data login terakhir (last-login.tsv) belum tersedia, jadi akun tanpa catatan login '
+                       'tidak bisa dinilai dan tidak ditandai Tidak aktif. Pastikan pengumpul login di mailserver berjalan (docs/PEMELIHARAAN-JANGKA-PANJANG.md).</div>')
+        elif d["filter"] == "tidak_aktif":
+            notice += ('<p class="muted">Tidak aktif = login terakhir lebih dari %d hari lalu. Akun tanpa catatan login baru ditandai bila pemantauan '
+                       'sudah berjalan lebih dari %d hari%s. %d akun belum bisa dinilai.%s</p>') % (
+                days, days, (" (dimulai %s)" % e(d["last_since"])) if d.get("last_since") else "", d.get("inactive_unknown", 0),
+                " Laporan login sudah usang." if d.get("last_state") == "stale" else "")
     body = ('<div class="toolbar"><div class="countbox"><span class="big">%d</span><span>akun</span></div>'
-            '<form method="get" action="/accounts" class="search"><input name="q" value="%s" placeholder="Cari sebagian nama email" maxlength="64" aria-label="Cari akun">'
+            '<form method="get" action="/accounts" class="search"><input name="q" value="%s" placeholder="%s" maxlength="64" aria-label="Cari akun">'
             '<input type="hidden" name="filter" value="%s"><input type="hidden" name="sort" value="%s"><input type="hidden" name="dir" value="%s">'
             '<button class="btn" type="submit">Cari</button></form></div>'
-            '<div class="tabs">%s</div>%s%s') % (d["counts"]["all"], e(d["q"]), e(d["filter"]), e(d["sort"]), e(d["dir"]), tabs, table, pager)
+            '%s<div class="tabs">%s</div>%s%s%s') % (d["counts"]["all"], e(d["q"]), e(ph), e(d["filter"]), e(d["sort"]), e(d["dir"]), notice, tabs, sortbar, table, pager)
     add = '<a class="btn" href="/accounts/new">+ Tambah akun</a>' if sup else ""
     return page("Akun", body, ctx, "/accounts", actions=add)
 
 
-def bulk_confirm_page(ctx, emails):
+def _delete_options(info):
+    """Kotak centang arsip dan teks masa tenggang untuk alur hapus. info: {"purge": bool, "grace": hari}."""
+    if info.get("purge"):
+        g = info.get("grace", 0)
+        note = ("Data surel dibersihkan otomatis %s. Selama masa tenggang pembersihan masih bisa dibatalkan di menu Arsip &amp; pembersihan."
+                % ("setelah masa tenggang %d hari" % g if g else "segera setelah arsip selesai (tanpa masa tenggang)"))
+    else:
+        note = "Pembersihan otomatis dimatikan (MAILBOX_PURGE_ENABLED=0): data surel di disk dibiarkan dan perlu dibersihkan manual."
+    return ('<label class="check"><input type="checkbox" name="archive" value="1"> Arsipkan isi kotak surel sebelum dihapus</label>'
+            '<p class="muted">Bawaan tidak dicentang. Centang hanya untuk akun yang isinya perlu disimpan. %s</p>') % note
+
+
+def bulk_confirm_page(ctx, emails, info=None):
+    info = info or {}
     items = "".join('<li>%s<input type="hidden" name="emails" value="%s"></li>' % (e(x), e(x)) for x in emails)
     body = ('<form method="post" action="/accounts/bulk-delete" class="card narrow">%s<input type="hidden" name="confirm" value="ya">'
-            '<p>Hapus <strong>%d</strong> akun berikut secara permanen? Login, kuota, dan alias menuju akun dihapus. '
-            'Data surel di disk tidak dihapus.</p><ul>%s</ul>'
+            '<p>Hapus <strong>%d</strong> akun berikut secara permanen? Login, kuota, alias menuju akun, dan data pegawainya dihapus.</p>'
+            '<ul>%s</ul>%s'
             '<button class="btn danger" type="submit">Ya, hapus</button> <a class="btn ghost" href="/accounts">Batal</a></form>') % (
-        csrf_field(ctx), len(emails), items)
+        csrf_field(ctx), len(emails), items, _delete_options(info))
     return page("Konfirmasi hapus akun", body, ctx, "/accounts")
 
 
@@ -295,15 +386,16 @@ def _pw_fields():
             '<label class="check"><input type="checkbox" data-show-pw> Tampilkan</label></div>')
 
 
-def new_account_page(ctx, domain, default_quota, form=None):
+def new_account_page(ctx, domain, default_quota, form=None, cats=()):
     form = form or {}
-    body = ('<form method="post" action="/accounts/new" class="card narrow">%s'
+    body = ('<form method="post" action="/accounts/new" class="card narrow wide">%s'
             '<label>Nama email<span class="inline"><input name="local" value="%s" required maxlength="64" autocapitalize="none" pattern="[a-z0-9._-]+">'
             '<span class="suffix">@%s</span></span></label>'
             '<label>Kuota (MB)<input name="quota_mb" type="number" min="10" max="102400" value="%s" required></label>'
             '<p class="muted">Bawaan 50 MB per pengguna. Untuk akun yang akan menerima migrasi, isi lebih besar dari ukuran kotak surel lama, bila tidak imapsync kena batas kuota dan surel baru ditolak.</p>%s'
+            '<fieldset class="emp"><legend>Data pegawai (opsional)</legend>%s</fieldset>'
             '<button class="btn" type="submit">Buat akun</button></form>') % (
-        csrf_field(ctx), e(form.get("local", "")), e(domain), e(form.get("quota_mb", default_quota)), _pw_fields())
+        csrf_field(ctx), e(form.get("local", "")), e(domain), e(form.get("quota_mb", default_quota)), _pw_fields(), _employee_fields(cats, form))
     return page("Tambah akun", body, ctx, "/accounts")
 
 
@@ -392,6 +484,30 @@ def _restrictions_card(ctx, a, em):
             '<div class="restrict-grid">%s</div><button class="btn" type="submit">Simpan pembatasan</button></form>') % (csrf_field(ctx), em, summary, "".join(groups))
 
 
+def _employee_card(ctx, a, em):
+    """Kartu Data pegawai. Superadmin mengubah; helpdesk hanya melihat (NIP dan tanggal lahir disamarkan)."""
+    r = a.get("emp") or {}
+    st = a.get("emp_status") or {"flags": ["belum_diisi"], "pensiun": None, "kontrak": None}
+    tags = " ".join(emp_badges({"flags": st["flags"], "pensiun": st["pensiun"], "kontrak": st["kontrak"], "inactive": a.get("inactive")}))
+    dates = []
+    if st["pensiun"]:
+        dates.append("Tanggal pensiun: <strong>%s</strong>" % e(fmt_date(st["pensiun"])))
+    if st["kontrak"]:
+        dates.append("Akhir kontrak: <strong>%s</strong>" % e(fmt_date(st["kontrak"])))
+    summary = '<div class="restrict-now">%s</div>%s' % (tags, ("<p>%s</p>" % " &middot; ".join(dates)) if dates else "")
+    notes = _note_flashes(a.get("emp_notes") or [])
+    if ctx["role"] == "superadmin":
+        form = ('<form method="post" action="/account/employee" class="empform" autocomplete="off">%s<input type="hidden" name="email" value="%s">%s'
+                '<button class="btn" type="submit">Simpan data pegawai</button></form>') % (csrf_field(ctx), em, _employee_fields(a.get("cats") or [], r))
+        return '<section class="card" aria-labelledby="h-peg"><h2 id="h-peg">Data pegawai</h2>%s%s%s</section>' % (notes, summary, form)
+    cat = next((c["label"] for c in (a.get("cats") or []) if c["id"] == r.get("kategori")), "-")
+    rows = (("Nama", r.get("nama") or "-"), ("Jenis", JENIS_LABEL.get(r.get("jenis", ""), "-")), ("Kategori jabatan", cat),
+            ("NIP", r.get("nip_mask") or "-"), ("Tanggal lahir", r.get("tgl_mask") or "-"))
+    dl = "".join("<dt>%s</dt><dd>%s</dd>" % (e(k), e(v)) for k, v in rows)
+    return ('<section class="card" aria-labelledby="h-peg"><h2 id="h-peg">Data pegawai</h2>%s%s<dl class="kv">%s</dl>'
+            '<p class="muted">Hanya superadmin yang dapat mengubah data pegawai. NIP dan tanggal lahir disamarkan.</p></section>') % (notes, summary, dl)
+
+
 def account_page(ctx, a):
     em = e(a["email"])
     sup = ctx["role"] == "superadmin"
@@ -447,14 +563,16 @@ def account_page(ctx, a):
     else:
         out_store += '<p class="muted">Kuota dialokasikan: %s. Hanya superadmin yang dapat mengubahnya.</p>' % e(fmt_quota(a["quota"]))
     out += out_store + "</section>"
+    out += _employee_card(ctx, a, em)
     out += _autosuspend_card(ctx, a, em)
     out += _restrictions_card(ctx, a, em)
     if sup:
         out += ('<form method="post" action="/account/delete" class="card danger-zone" data-confirm="Hapus akun ini secara permanen?">%s'
                 '<input type="hidden" name="email" value="%s"><h2>Hapus akun</h2>'
-                '<p class="muted">Login, kuota, dan alias menuju akun dihapus. Data surel di disk tidak dihapus.</p>'
+                '<p class="muted">Login, kuota, alias menuju akun, dan data pegawai dihapus.</p>%s'
                 '<label>Ketik <strong>%s</strong> untuk konfirmasi<input name="confirm" required autocomplete="off"></label>'
-                '<button class="btn danger" type="submit">Hapus akun</button></form>') % (csrf_field(ctx), em, em)
+                '<button class="btn danger" type="submit">Hapus akun</button></form>') % (
+            csrf_field(ctx), em, _delete_options({"purge": a.get("purge", True), "grace": a.get("grace", 30)}), em)
     return page(a["email"], '<div class="manage">%s</div>' % out, ctx, "/accounts",
                 actions='<a class="btn small ghost" href="/accounts">Kembali ke daftar</a>')
 
@@ -591,3 +709,141 @@ def holdqueue_page(ctx, state, age, rows, by_sender, results):
             + '<h2>Hasil permintaan terakhir</h2><table class="tbl"><thead><tr><th>Waktu</th><th>Status</th><th>Pesan</th></tr></thead><tbody>%s</tbody></table>' % (
                 res or '<tr><td colspan="3" class="muted">Belum ada.</td></tr>'))
     return page("Antrean tahan", body, ctx, "/holdqueue")
+
+
+# ---- halaman Pensiun, impor CSV, arsip dan pembersihan -------------------------------
+def _purl(filter_, page_=1):
+    return "/pensiun?filter=%s&amp;page=%d" % (e(filter_), page_)
+
+
+def pensiun_page(ctx, d):
+    sup = ctx["role"] == "superadmin"
+    c = d["counts"]
+    cards = "".join('<a class="card statcard%s" href="%s"><span class="big">%d</span><span>%s</span></a>' % (
+        " on" if d["filter"] == k else "", _purl(k), c[k], label)
+        for k, label in (("pensiun_segera", "Pensiun dalam %d bulan" % d["warn_months"]), ("sudah_pensiun", "Sudah pensiun"),
+                         ("kontrak", "Kontrak berakhir atau segera berakhir"), ("belum_diisi", "Data belum diisi")))
+    tabs = "".join('<a class="tab%s" href="%s">%s <span class="count">%d</span></a>' % (" on" if d["filter"] == k else "", _purl(k), label, c[k])
+                   for k, label in (("all", "Semua yang punya tanggal"), ("pensiun_segera", "Pensiun segera"), ("sudah_pensiun", "Sudah pensiun"),
+                                    ("kontrak", "Kontrak"), ("belum_diisi", "Data belum diisi")))
+    rows = []
+    for a in d["rows"]:
+        bup = ("%d th" % a["bup"]) if a.get("bup") else "-"
+        rows.append('<tr><td data-label="Akun"><a href="/account?email=%s">%s</a></td><td data-label="Nama">%s</td><td data-label="Jenis">%s</td>'
+                    '<td data-label="Jabatan (BUP)">%s <span class="muted">(%s)</span></td><td data-label="Pensiun" class="nw">%s</td><td data-label="Akhir kontrak" class="nw">%s</td>'
+                    '<td data-label="Status">%s</td></tr>' % (
+                        quote(a["email"]), e(a["email"]), e(a.get("nama") or "-"), e(JENIS_LABEL.get(a.get("jenis", ""), "-")),
+                        e(a.get("kategori") or "-"), e(bup), e(fmt_date(a.get("pensiun"))), e(fmt_date(a.get("kontrak"))),
+                        " ".join(emp_badges({**a, "inactive": None})) or '<span class="tag on">Aktif</span>'))
+    table = ('<table class="tbl pensiun"><thead><tr><th>Akun</th><th>Nama</th><th>Jenis</th><th>Jabatan (BUP)</th><th>Pensiun</th><th>Akhir kontrak</th>'
+             '<th>Status</th></tr></thead><tbody>%s</tbody></table>') % (
+        "".join(rows) or '<tr><td colspan="7" class="muted">Tidak ada akun pada daftar ini.</td></tr>')
+    pager = ""
+    if d["pages"] > 1:
+        pager = '<div class="pager">%s%s<span class="muted">Halaman %d dari %d</span></div>' % (
+            '<a class="btn small ghost" href="%s">Sebelumnya</a>' % _purl(d["filter"], d["page"] - 1) if d["page"] > 1 else "",
+            '<a class="btn small ghost" href="%s">Berikutnya</a>' % _purl(d["filter"], d["page"] + 1) if d["page"] < d["pages"] else "",
+            d["page"], d["pages"])
+    cats = "".join('<tr><td data-label="Kategori">%s%s</td><td data-label="BUP">%s</td><td data-label="Dasar">%s</td></tr>' % (
+        e(x["label"]), ' <span class="tag warn">perlu verifikasi</span>' if x.get("verifikasi") else "",
+        ("%d tahun" % x["bup"]) if x["bup"] else "isi manual", e(x["dasar"] or "-")) for x in d["cats"])
+    conv = "akhir bulan ketika usia BUP tercapai" if d["convention"] == "akhir_bulan" else "ulang tahun ke-BUP"
+    actions = ('<a class="btn" href="/pensiun/import">Impor CSV</a>' if sup else "")
+    body = ('%s<div class="grid statgrid">%s</div><div class="tabs">%s</div>%s%s'
+            '<p class="muted">Tanggal pensiun dihitung dari tanggal lahir dan BUP efektif (BUP manual bila ada, selain itu BUP kategori jabatan). '
+            'Konvensi: %s. Penanda "segera" memakai jendela %d bulan (pensiun) dan %d hari (kontrak).</p>'
+            '<details class="card"><summary><strong>Tabel BUP yang berlaku</strong> (%s)</summary>'
+            '<table class="tbl"><thead><tr><th>Kategori</th><th>BUP</th><th>Dasar</th></tr></thead><tbody>%s</tbody></table></details>') % (
+        _note_flashes(d["notes"]), cards, tabs, table, pager, e(conv), d["warn_months"], d["contract_days"], e(d["cats_source"]), cats)
+    return page("Pensiun", body, ctx, "/pensiun", actions=actions)
+
+
+def import_page(ctx, result=None):
+    form = ('<form method="post" action="/pensiun/import" enctype="multipart/form-data" class="card narrow wide">%s'
+            '<label>Berkas CSV (maksimal 512 KB, 5000 baris)<input type="file" name="berkas" accept=".csv,text/csv" required></label>'
+            '<p class="muted">Kolom: email (wajib, akun harus sudah ada), nama, nip, tanggal_lahir, jenis, jabatan_kategori, bup_override, akhir_kontrak. '
+            'Pemisah koma atau titik koma, UTF-8. Kolom kosong berarti tidak diubah. Contoh: docs/contoh-data-pegawai.csv.</p>'
+            '<p class="muted">Tahap 1 hanya menampilkan pratinjau dan tidak menulis apa pun.</p>'
+            '<button class="btn" type="submit">Unggah dan pratinjau</button> <a class="btn ghost" href="/pensiun">Batal</a></form>') % csrf_field(ctx)
+    out = form
+    if result:
+        res = result["res"]
+        if res.fatal:
+            out += '<div class="flash err" role="alert">%s</div>' % e(res.fatal)
+        else:
+            out += ('<section class="card" aria-labelledby="h-prev"><h2 id="h-prev">Pratinjau</h2>'
+                    '<div class="restrict-now"><span class="tag on">%d baris valid</span><span class="tag %s">%d baris galat</span>'
+                    '<span class="tag mute">%d dilewati</span></div>') % (res.valid, "off" if res.errors else "mute", len(res.errors), res.skipped)
+            if res.ignored_columns:
+                out += '<p class="muted">Kolom diabaikan: %s.</p>' % e(", ".join(res.ignored_columns))
+            if res.errors:
+                items = "".join("<li>Baris %d: %s</li>" % (n, e(m)) for n, m in res.errors[:200])
+                more = '<li class="muted">... dan %d galat lainnya.</li>' % (len(res.errors) - 200) if len(res.errors) > 200 else ""
+                out += '<h3>Galat</h3><ul class="errlist">%s%s</ul>' % (items, more)
+            if result.get("id"):
+                skip = ('<label class="check"><input type="checkbox" name="skip" value="1"> Lewati baris galat dan terapkan baris yang valid</label>'
+                        if res.errors else "")
+                out += ('<form method="post" action="/pensiun/import/apply">%s<input type="hidden" name="id" value="%s">%s'
+                        '<p class="muted">Pratinjau berlaku %d menit. Data pegawai akan ditulis untuk %d akun.</p>'
+                        '<button class="btn" type="submit">Terapkan</button></form>') % (csrf_field(ctx), e(result["id"]), skip, result["ttl"], res.valid)
+            else:
+                out += '<p class="muted">Tidak ada baris valid untuk diterapkan.</p>'
+            out += "</section>"
+    return page("Impor data pegawai", out, ctx, "/pensiun", actions='<a class="btn small ghost" href="/pensiun">Kembali ke Pensiun</a>')
+
+
+def _when(ts):
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts)) if ts else "-"
+
+
+JOB_STATE = {"waiting": ("warn", "Menunggu masa tenggang"), "archiving": ("warn", "Mengarsipkan"), "failed": ("off", "Gagal"),
+             "purged": ("on", "Sudah dibersihkan"), "cancelled": ("mute", "Dibatalkan"), "recreated": ("mute", "Akun dibuat ulang"),
+             "archived": ("on", "Diarsipkan (tanpa pembersihan)")}
+ARCH_STATE = {"none": "Tanpa arsip", "pending": "Arsip menunggu", "done": "Arsip selesai", "failed": "Arsip gagal"}
+ENC_TEXT = {"age": "terenkripsi (age)", "gpg": "terenkripsi (gpg)", "plain": "TIDAK terenkripsi"}
+
+
+def mailops_page(ctx, d):
+    state = d["state"]
+    if state == "missing":
+        note = ('<div class="flash err" role="alert">Laporan arsip dan pembersihan belum ada. Pastikan mailserver berjalan dan folder data/mailops sudah dibuat '
+                '(scripts/fix-permissions.sh). Tanpa laporan, daftar di bawah kosong. Lihat docs/PENSIUN-DAN-ARSIP.md.</div>')
+    elif state == "stale":
+        note = '<div class="flash err" role="alert">Laporan terakhir diperbarui %d menit lalu, pekerja di mailserver mungkin berhenti.</div>' % (d["age"] // 60)
+    else:
+        note = '<p class="muted">Laporan diperbarui %d detik lalu.</p>' % d["age"]
+    if d["purge"]:
+        mode = "Pembersihan otomatis aktif, masa tenggang %d hari." % d["grace"] if d["grace"] else "Pembersihan otomatis aktif, tanpa masa tenggang."
+    else:
+        mode = "Pembersihan otomatis dimatikan (MAILBOX_PURGE_ENABLED=0). Hanya arsip yang dibuat."
+    refresh = ('<form method="post" action="/mailops" class="inline">%s<button class="btn small ghost" type="submit">Perbarui laporan</button></form>'
+               % csrf_field(ctx))
+    jrows = []
+    for j in d["jobs"]:
+        cls, label = JOB_STATE.get(j.state, ("mute", j.state))
+        cancel = ""
+        if j.state in ("waiting", "archiving", "failed"):
+            cancel = ('<form method="post" action="/mailops/cancel" data-confirm="Batalkan pembersihan %s? Data surel tetap di disk.">%s'
+                      '<input type="hidden" name="email" value="%s"><button class="btn small danger" type="submit">Batalkan</button></form>') % (
+                e(j.email), csrf_field(ctx), e(j.email))
+        arch = ARCH_STATE.get(j.archive_state, j.archive_state) if j.archive else "Tanpa arsip"
+        jrows.append('<tr><td data-label="Akun">%s</td><td data-label="Dihapus">%s</td><td data-label="Dibersihkan">%s</td>'
+                     '<td data-label="Arsip">%s</td><td data-label="Status"><span class="tag %s">%s</span>%s</td><td class="act">%s</td></tr>' % (
+                         e(j.email), e(_when(j.requested)), e(_when(j.purge_after) if j.purge_after else "tidak otomatis"), e(arch), cls, e(label),
+                         (' <span class="muted">%s</span>' % e(j.note)) if j.note else "", cancel))
+    jobs = ('<table class="tbl"><thead><tr><th>Akun</th><th>Dihapus</th><th>Dibersihkan</th><th>Arsip</th><th>Status</th><th></th></tr></thead>'
+            '<tbody>%s</tbody></table>') % ("".join(jrows) or '<tr><td colspan="6" class="muted">Tidak ada pekerjaan.</td></tr>')
+    arows = "".join('<tr><td data-label="Berkas"><code class="wrap-any">%s</code></td><td data-label="Akun">%s</td><td data-label="Ukuran">%s</td>'
+                    '<td data-label="Dibuat">%s</td><td data-label="Enkripsi"><span class="tag %s">%s</span></td></tr>' % (
+                        e(a.file), e(a.email), e(fmt_bytes(a.bytes)), e(_when(a.epoch)), "warn" if a.enc == "plain" else "on", e(ENC_TEXT[a.enc]))
+                    for a in d["archives"])
+    archives = ('<table class="tbl"><thead><tr><th>Berkas</th><th>Akun</th><th>Ukuran</th><th>Dibuat</th><th>Enkripsi</th></tr></thead><tbody>%s</tbody></table>'
+                '<p class="muted">Arsip disimpan di server (data/archive), tidak dapat diunduh lewat panel. Ambil lewat scp atau rsync dari server.</p>') % (
+        arows or '<tr><td colspan="5" class="muted">Belum ada arsip.</td></tr>')
+    rrows = "".join('<tr><td data-label="Waktu">%s</td><td data-label="Status">%s</td><td data-label="Pesan">%s</td></tr>' % (
+        e(_when(r.epoch)), e(r.status), e(r.message)) for r in d["results"])
+    results = ('<table class="tbl"><thead><tr><th>Waktu</th><th>Status</th><th>Pesan</th></tr></thead><tbody>%s</tbody></table>') % (
+        rrows or '<tr><td colspan="3" class="muted">Belum ada.</td></tr>')
+    body = (note + '<div class="toolbar"><p class="muted grow">%s</p>%s</div>' % (e(mode), refresh)
+            + '<h2>Pembersihan</h2>' + jobs + '<h2>Arsip</h2>' + archives + '<h2>Hasil permintaan terakhir</h2>' + results)
+    return page("Arsip & pembersihan", body, ctx, "/mailops")

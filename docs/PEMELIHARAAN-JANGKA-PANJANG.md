@@ -151,6 +151,17 @@ Urutan pembersihan yang aman:
 
 Setelah kembali di bawah batas, mailserver mengirim surel pemulihan.
 
+### 5a. Pertumbuhan data arsip
+
+Sejak 1.1.0 arsip kotak surel akun yang dihapus (bila diminta saat menghapus) menumpuk di `data/archive`. Tidak ada penghapusan otomatis arsip: stack tidak pernah menghapus berkas di sana, dan panel tidak dapat mengaksesnya. Peringatan disk `ALERT_DISK_PERCENT` mencakup disk yang memuat `data/mail-data` dan juga `data/archive` bila berada di disk yang sama, tetapi folder `data/archive` perlu dipantau sendiri:
+
+```bash
+sudo du -sh data/archive
+sudo ls -lh data/archive
+```
+
+Saran retensi: tetapkan masa simpan arsip (mis. 1 sampai 5 tahun sesuai kebijakan kearsipan instansi), salin arsip ke penyimpanan luar server, lalu hapus yang sudah lewat dengan `sudo rm` secara manual. Arsip polos (`plain`) sebaiknya dienkripsi dengan `sudo scripts/archive-seal.sh`. Masukkan `data/archive` ke rencana backup bila arsip perlu bertahan lebih lama daripada server, dan perlakukan sebagai data pribadi. Data surel akun yang dihapus kini dibersihkan otomatis setelah masa tenggang, jadi `data/mail-data` tidak lagi menyimpan data akun terhapus kecuali `MAILBOX_PURGE_ENABLED=0`. Lihat [PENSIUN-DAN-ARSIP.md](PENSIUN-DAN-ARSIP.md#9-menghapus-akun-arsip-masa-tenggang-pembersihan).
+
 ## 6. Verifikasi backup dan uji pemulihan
 
 Backup yang belum pernah dipulihkan belum dapat dipercaya. Backup terenkripsi dengan kunci publik, kunci privat disimpan offline ([PINDAH-SERVER.md](PINDAH-SERVER.md)).

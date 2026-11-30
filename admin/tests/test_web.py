@@ -73,8 +73,8 @@ class WebTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.cfg = Config(dms_dir=os.path.join(self.tmp, "dms"), mail_dir=os.path.join(self.tmp, "mail"),
                           data_dir=os.path.join(self.tmp, "data"), domain=DOM, bind="127.0.0.1", port=0,
-                          mail_log=os.path.join(self.tmp, "mail.log"))
-        for d in (self.cfg.dms_dir, self.cfg.mail_dir, self.cfg.data_dir):
+                          mail_log=os.path.join(self.tmp, "mail.log"), pensiun_dir=os.path.join(self.tmp, "pensiun"))
+        for d in (self.cfg.dms_dir, self.cfg.mail_dir, self.cfg.data_dir, self.cfg.pensiun_dir):
             os.makedirs(d)
         self.app = App(self.cfg)
         self.app.admins.create("budi", SUPER_PW, "superadmin")
@@ -200,6 +200,48 @@ class WebTest(unittest.TestCase):
         self.assertEqual(emails("/accounts?page=2"), ["citra@" + DOM, "dedi@" + DOM])
         self.assertEqual(emails("/accounts?page=99"), ["citra@" + DOM, "dedi@" + DOM])
         self.assertIn("Halaman 1 dari 2", c.req("GET", "/accounts?page=abc")[2])
+
+    def test_pensiun_export_on_account_changes(self):
+        c = self.login("budi", SUPER_PW)
+        tsv = os.path.join(self.cfg.pensiun_dir, "status.tsv")
+        self.seed(c, ["ani", "budi", "citra"])
+        self.assertIn("#belum_diisi\t3\n", open(tsv).read())
+        csrf = c.csrf
+        c.req("POST", "/accounts/bulk-delete", {"csrf": csrf, "emails": ["ani@" + DOM], "confirm": "ya"})
+        self.assertIn("#belum_diisi\t2\n", open(tsv).read())
+        c.req("POST", "/account/delete", {"csrf": csrf, "email": "budi@" + DOM, "confirm": "budi@" + DOM})
+        self.assertIn("#belum_diisi\t1\n", open(tsv).read())
+
+    def test_maintenance_loop_exports_at_start_and_hourly(self):
+        tsv = os.path.join(self.cfg.pensiun_dir, "status.tsv")
+        self.assertFalse(os.path.exists(tsv))
+        calls = []
+        self.app.export_pensiun = lambda: calls.append(1)
+        stop = threading.Event()
+        waits = []
+        stop.wait = lambda t: (waits.append(t), len(waits) >= 25 and stop.set())[0]
+        self.app.maintenance_loop(interval=3600, stop=stop)
+        self.assertEqual(waits, [300] * 25)
+        self.assertEqual(len(calls), 3)  # saat mulai + putaran ke-12 dan ke-24 (jam pertama dan kedua)
+
+    def test_maintenance_loop_purges_expired_import_previews(self):
+        old = os.path.join(self.cfg.data_dir, "import-%s.json" % ("b" * 32))
+        new = os.path.join(self.cfg.data_dir, "import-%s.json" % ("c" * 32))
+        for path in (old, new):
+            with open(path, "w") as f:
+                f.write("{}")
+        past = time.time() - 16 * 60
+        os.utime(old, (past, past))
+        self.app.export_pensiun = lambda: None
+        stop = threading.Event()
+        stop.wait = lambda t: stop.set()
+        self.app.maintenance_loop(interval=3600, stop=stop)
+        self.assertFalse(os.path.exists(old))
+        self.assertTrue(os.path.exists(new))  # belum 15 menit
+
+    def test_pensiun_export_failure_is_silent(self):
+        self.cfg.pensiun_dir = os.path.join(self.tmp, "tidak-ada")
+        self.assertFalse(self.app.export_pensiun())
 
     def test_bulk_delete(self):
         c = self.login("budi", SUPER_PW)

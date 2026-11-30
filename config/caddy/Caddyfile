@@ -119,16 +119,29 @@ Disallow: /
 		{$ADMIN_BASIC_USER:admin} {$ADMIN_BASIC_HASH:$2a$14$5GbxkA9ZkpkdJ.0OpAZML.6g4135ixLS.CUb5IqOnCSFWuokwhjmG}
 	}
 
-	request_body {
+	# Batas isi permintaan: 64KB untuk semua jalur, kecuali unggahan CSV pegawai (tepat /pensiun/import, batas
+	# aplikasi 512KB ditambah ruang pembatas multipart). Dua matcher yang saling lepas supaya batas 64KB
+	# tidak ikut berlaku di jalur impor.
+	@impor path /pensiun/import
+	@bukan_impor not path /pensiun/import
+	request_body @impor {
+		max_size 600KB
+	}
+	request_body @bukan_impor {
 		max_size 64KB
 	}
 
-	# Jangan catat cookie sesi dan header otorisasi
+	# Jangan catat cookie sesi dan header otorisasi. Kueri URL (mis. pencarian NIP di /accounts?q=) dan Referer
+	# juga tidak dicatat, supaya NIP yang diketik di kolom cari tidak masuk log akses.
 	log {
 		output stderr
 		format filter {
 			request>headers>Cookie delete
 			request>headers>Authorization delete
+			request>headers>Referer delete
+			request>uri query {
+				delete q
+			}
 			wrap json
 		}
 	}

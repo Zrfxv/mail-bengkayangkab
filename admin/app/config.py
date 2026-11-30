@@ -38,6 +38,15 @@ class Config:
     as_max_rcpt: int = 0            # penerima per surel (0 = mati)
     as_action: str = "hold"         # hold | suspend
     as_exempt: tuple = ()           # alamat yang dikecualikan
+    pensiun_dir: str = "/pensiun"  # status.tsv untuk ringkasan bulanan (ditulis panel)
+    mailops_dir: str = "/mailops"  # req/ (panel menulis) dan out/ (laporan arsip dan pembersihan)
+    lastlogin_file: str = "/var/usage/last-login.tsv"
+    pensiun_warn_months: int = 3          # PENSIUN_WARN_MONTHS: jendela "pensiun segera"
+    pensiun_contract_warn_days: int = 60  # PENSIUN_CONTRACT_WARN_DAYS: jendela "kontrak segera"
+    pensiun_convention: str = "akhir_bulan"  # PENSIUN_CONVENTION: akhir_bulan | tanggal_lahir
+    inactive_days: int = 180              # INACTIVE_DAYS: batas "Tidak aktif"
+    purge_enabled: bool = True            # MAILBOX_PURGE_ENABLED
+    purge_grace_days: int = 30            # MAILBOX_PURGE_GRACE_DAYS
     max_body: int = 16384
     quota_min_mb: int = 10
     quota_max_mb: int = 102400
@@ -63,6 +72,16 @@ class Config:
         c.webmail_url = env.get("ADMIN_WEBMAIL_URL", c.webmail_url).strip()
         c.holdq_dir = env.get("ADMIN_HOLDQ_DIR", c.holdq_dir)
         c.mail_log = env.get("ADMIN_MAIL_LOG", c.mail_log)
+        c.pensiun_dir = env.get("ADMIN_PENSIUN_DIR", c.pensiun_dir)
+        c.mailops_dir = env.get("ADMIN_MAILOPS_DIR", c.mailops_dir)
+        c.lastlogin_file = env.get("ADMIN_LASTLOGIN_FILE", c.lastlogin_file)
+        c.pensiun_warn_months = _num(env, "PENSIUN_WARN_MONTHS", c.pensiun_warn_months, 1, 24)
+        c.pensiun_contract_warn_days = _num(env, "PENSIUN_CONTRACT_WARN_DAYS", c.pensiun_contract_warn_days, 1, 365)
+        conv = str(env.get("PENSIUN_CONVENTION", "")).strip().lower()
+        c.pensiun_convention = conv if conv in ("akhir_bulan", "tanggal_lahir") else c.pensiun_convention
+        c.inactive_days = _num(env, "INACTIVE_DAYS", c.inactive_days, 1, 3650)
+        c.purge_enabled = str(env.get("MAILBOX_PURGE_ENABLED", "1")).strip() != "0"
+        c.purge_grace_days = _num(env, "MAILBOX_PURGE_GRACE_DAYS", c.purge_grace_days, 0, 3650)
         c.idle_timeout = _num(env, "ADMIN_SESSION_IDLE_MIN", c.idle_timeout // 60, 1, 24 * 60) * 60
         c.absolute_timeout = _num(env, "ADMIN_SESSION_MAX_HOURS", c.absolute_timeout // 3600, 1, 72) * 3600
         c.enroll_ttl = _num(env, "ADMIN_ENROLL_MINUTES", c.enroll_ttl // 60, 1, 120) * 60

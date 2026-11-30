@@ -1,10 +1,14 @@
 """Server HTTP kecil (http.server, berutas) dengan sesi, CSRF, lockout, dan header keamanan."""
+import datetime
+import email.policy
+import email.parser
 import hashlib
 import hmac
 import ipaddress
 import json
 import mimetypes
 import os
+import re
 import secrets
 import sys
 import tempfile
@@ -20,8 +24,13 @@ from .config import Config
 from .fsutil import atomic_write
 from .dms_store import DmsStore, StoreError, UNLIMITED, SEND_STATES, RECEIVE_STATES
 from .holdq import HoldQueue, HoldError
+from . import pensiun_export
+from . import employees
+from . import employees_import
+from .employees import EmployeeError, EmployeeStore
+from .mailops import MailOps, MailOpsError
 from .autosuspend import AutoSuspend
-from .lastlogin import LastLogin
+from .lastlogin import LastLogin, fmt_epoch
 from .trust import TrustStore
 from .usage import Usage
 
@@ -35,13 +44,22 @@ SEC_HEADERS = [
 ]
 PAGE_SIZE = 25
 STATIC_FILES = {"style.css", "app.js", "theme.js", "logo.png", "favicon.ico"}
-FILTERS = ("all", "off", "near", "full", "limited")
+FILTERS = ("all", "off", "near", "full", "limited", "pensiun_segera", "sudah_pensiun", "kontrak", "belum_diisi", "tidak_aktif")
+SORTS = ("email", "usage", "pensiun")
+PENSIUN_FILTERS = ("all", "pensiun_segera", "sudah_pensiun", "kontrak", "belum_diisi")
+IMPORT_PATH = "/pensiun/import"
+IMPORT_MAX = 512 * 1024          # batas isi unggahan CSV (hanya rute impor)
+IMPORT_BODY_MAX = IMPORT_MAX + 8192  # ditambah ruang untuk pembatas multipart dan kolom form
+IMPORT_TTL = 900                 # pratinjau berlaku 15 menit
+IMPORT_ID_RE = re.compile(r"[0-9a-f]{32}", re.ASCII)
 
 
 class Request:
-    def __init__(self, method, path, query, form, headers, cookies, ip):
+    def __init__(self, method, path, query, form, headers, cookies, ip, files=None, bad_body=False):
         self.method, self.path, self.query, self.form = method, path, query, form
         self.headers, self.cookies, self.ip = headers, cookies, ip
+        self.files = files or {}      # nama kolom -> bytes (hanya multipart rute impor)
+        self.bad_body = bad_body      # multipart rusak
 
     def q(self, name, default=""):
         v = self.query.get(name)
@@ -215,6 +233,11 @@ def route(method, path, access):
     return deco
 
 
+def emp_mask(rec):
+    """NIP tersamar (4 digit pertama) untuk helpdesk."""
+    return employees.mask_nip((rec or {}).get("nip", ""))
+
+
 class App:
     def __init__(self, cfg: Config):
         self.cfg = cfg
@@ -223,8 +246,10 @@ class App:
         self.audit = AuditLog(cfg.data_dir, cfg.audit_retention_days)
         self._prune_audit()
         self.usage = Usage(cfg.mail_dir, cfg.domain, background=True, report=cfg.usage_report)
-        self.last = LastLogin(cfg.mail_log)
+        self.last = LastLogin(cfg.mail_log, cfg.lastlogin_file)
         self.holdq = HoldQueue(cfg.holdq_dir)
+        self.employees = EmployeeStore(cfg.data_dir)
+        self.mailops = MailOps(cfg.mailops_dir, cfg.domain)
         self.autosuspend = AutoSuspend(cfg, self.store, self.audit, self.holdq)
         self.sessions = Sessions(cfg.idle_timeout, cfg.absolute_timeout)
         self.lock_user = Lockout(path=os.path.join(cfg.data_dir, "lockout-user.json"))
@@ -245,11 +270,36 @@ class App:
         except OSError as ex:
             sys.stderr.write("pemangkasan audit gagal: %s\n" % type(ex).__name__)
 
-    def maintenance_loop(self, interval=3600, stop=None):
-        """Pangkas audit sekali sehari (dicek tiap jam). Dijalankan di utas latar oleh serve()."""
+    def export_pensiun(self):
+        """Tulis status.tsv untuk ringkasan bulanan. Dipanggil saat start, tiap perubahan akun/pegawai, dan tiap jam.
+        Tidak pernah melempar: kegagalan hanya dicatat ke stderr tanpa data pribadi."""
+        try:
+            accounts = [e for e, _ in self.store.list_accounts()]
+            pensiun_export.tulis_status(self.cfg, accounts, self.employees)
+            return True
+        except Exception as ex:  # noqa: BLE001 - ekspor tidak boleh menjatuhkan panel
+            sys.stderr.write("ekspor status pensiun gagal: %s\n" % type(ex).__name__)
+            return False
+
+    def maintenance_loop(self, interval=3600, stop=None, tick=300):
+        """Utas latar serve(). Tiap `tick` detik buang pratinjau impor yang kedaluwarsa (berisi NIP dan tanggal lahir,
+        tidak boleh menumpuk di disk bila tidak pernah diterapkan). Tiap `interval` detik ekspor status pensiun,
+        dan sekali sehari pangkas audit. Saat mulai: buang pratinjau lama dan ekspor."""
+        tick = max(1, min(tick, interval))
+        per_export = max(1, interval // tick)
         last = time.time()
+        n = 0
+        self._import_purge()
+        self.export_pensiun()
         while not (stop and stop.is_set()):
-            time.sleep(interval) if stop is None else stop.wait(interval)
+            time.sleep(tick) if stop is None else stop.wait(tick)
+            if stop and stop.is_set():
+                break
+            self._import_purge()
+            n += 1
+            if n % per_export:
+                continue
+            self.export_pensiun()
             if time.time() - last >= 86400:
                 last = time.time()
                 self._prune_audit()
@@ -541,22 +591,45 @@ class App:
         return Response(200, views.recovery_page(ctx, codes))
 
     # ---- ringkasan dan akun ---------------------------------------
-    def rows(self):
+    def employee_data(self):
+        """(db, kategori, peringatan). Tidak pernah melempar: berkas rusak dianggap kosong dan diberi peringatan."""
+        cats = employees.load_categories(self.cfg.data_dir)
+        warn = []
+        if cats.warning:
+            warn.append(cats.warning)
+        try:
+            db = self.employees.all()
+        except EmployeeError as ex:
+            db = {}
+            warn.append(str(ex))
+        return db, cats, warn
+
+    def rows(self, edata=None):
         quotas = self.store.quotas()
         self.autosuspend.poll()
         restr = self.store.restrictions()
         auto = self.autosuspend.records(restr)
         last = self.last.get()
+        now = time.time()
+        db, cats, _w = edata or self.employee_data()
+        today = datetime.date.today()
         out = []
         for email, disabled in self.store.list_accounts():
             local = email.split("@")[0]
             used = self.usage.user_bytes(local)
             q = quotas.get(email, self.cfg.default_quota_mb)
             rs = restr.get(email, {})
+            e_rec = db.get(email) or {}
+            st = employees.status(e_rec, today, self.cfg, cats)
+            cat = cats.get(e_rec.get("kategori")) if e_rec.get("kategori") else None
             out.append({"email": email, "disabled": disabled, "used": used, "quota": q,
                         "send": rs.get("send", "allow"), "receive": rs.get("receive", "allow"),
-                        "pct": views.pct(used, q), "pct_f": views.pct_exact(used, q), "last": last.get(email), "aliases": [],
-                        "auto": auto.get(email)})
+                        "pct": views.pct(used, q), "pct_f": views.pct_exact(used, q), "last": fmt_epoch(last.get(email)) or None,
+                        "last_ts": last.get(email), "inactive": self.last.inactive(email, now, self.cfg.inactive_days), "aliases": [],
+                        "auto": auto.get(email),
+                        "nama": e_rec.get("nama", ""), "jenis": e_rec.get("jenis", ""), "nip": e_rec.get("nip", ""),
+                        "kategori": cat["label"] if cat else "", "bup": employees.bup_effective(e_rec, cats),
+                        "flags": st["flags"], "pensiun": st["pensiun"], "kontrak": st["kontrak"], "sortdate": st["sort"]})
         return out
 
     def usage_warning(self):
@@ -596,29 +669,62 @@ class App:
         """Terbatas: ada pembatasan kirim/terima, atau login diblokir."""
         return r["send"] != "allow" or r["receive"] != "allow" or r["disabled"]
 
+    @staticmethod
+    def match_filter(r, flt):
+        f = r["flags"]
+        if flt == "off":
+            return r["disabled"]
+        if flt == "limited":
+            return App.is_limited(r)
+        if flt in ("near", "full"):
+            return r["state"] == flt
+        if flt == "pensiun_segera":
+            return "pensiun_segera" in f
+        if flt == "sudah_pensiun":
+            return "sudah_pensiun" in f
+        if flt == "kontrak":
+            return "kontrak_segera" in f or "kontrak_berakhir" in f
+        if flt == "belum_diisi":
+            return "belum_diisi" in f
+        if flt == "tidak_aktif":
+            return r["inactive"] is True
+        return True
+
+    @staticmethod
+    def pensiun_key(r):
+        d = r["sortdate"]
+        return (d is None, d or datetime.date.max, r["email"])
+
     @route("GET", "/accounts", "any")
     def accounts(self, req, sess, ctx):
         ctx["warn"] = self.usage_warning()
+        sup = sess.role == "superadmin"
         q = req.q("q").strip().lower()[:64]
         flt = req.q("filter") if req.q("filter") in FILTERS else "all"
-        sort = "usage" if req.q("sort") == "usage" else "email"
+        sort = req.q("sort") if req.q("sort") in SORTS else "email"
         desc = req.q("dir") == "desc"
-        rows = [r for r in self.rows() if q in r["email"]]
+        edata = self.employee_data()
+        all_rows = self.rows(edata)
+
+        def hit(r):
+            if not q:
+                return True
+            # NIP hanya dicocokkan untuk superadmin dan tidak pernah ditampilkan di daftar
+            return q in r["email"] or q in r["nama"].lower() or (sup and q.isdigit() and q in r["nip"])
+        rows = [r for r in all_rows if hit(r)]
         counts = {"all": len(rows)}
         for r in rows:
             r["state"] = self.row_state(r)
-        counts["off"] = sum(1 for r in rows if r["disabled"])
-        counts["near"] = sum(1 for r in rows if r["state"] == "near")
-        counts["full"] = sum(1 for r in rows if r["state"] == "full")
-        counts["limited"] = sum(1 for r in rows if self.is_limited(r))
-        if flt == "off":
-            rows = [r for r in rows if r["disabled"]]
-        elif flt == "limited":
-            rows = [r for r in rows if self.is_limited(r)]
-        elif flt in ("near", "full"):
-            rows = [r for r in rows if r["state"] == flt]
+        for k in FILTERS[1:]:
+            counts[k] = sum(1 for r in rows if self.match_filter(r, k))
+        if flt != "all":
+            rows = [r for r in rows if self.match_filter(r, flt)]
         if sort == "usage":
             rows.sort(key=lambda r: (r["pct_f"] is None, r["pct_f"] or 0), reverse=desc)
+        elif sort == "pensiun":
+            rows.sort(key=self.pensiun_key)
+            if desc:
+                rows = [r for r in reversed(rows) if r["sortdate"] is not None] + [r for r in rows if r["sortdate"] is None]
         else:
             rows.sort(key=lambda r: r["email"], reverse=desc)
         total = len(rows)
@@ -634,9 +740,232 @@ class App:
                 amap.setdefault(t.lower(), []).append(src)
         for r in shown:
             r["aliases"] = amap.get(r["email"], [])
+            r["nip"] = ""   # NIP tidak pernah dikirim ke tampilan daftar
         d = {"rows": shown, "q": q, "sort": sort, "dir": "desc" if desc else "asc", "filter": flt, "counts": counts,
-             "total": total, "pages": pages, "page": page, "size": PAGE_SIZE}
+             "total": total, "pages": pages, "page": page, "size": PAGE_SIZE, "notes": edata[2],
+             "inactive_days": self.cfg.inactive_days, "last_state": self.last.state(), "last_since": fmt_epoch(self.last.since()),
+             "inactive_unknown": sum(1 for r in all_rows if r["inactive"] is None)}
         return Response(200, views.accounts_page(ctx, d))
+
+    @route("GET", "/pensiun", "any")
+    def pensiun_get(self, req, sess, ctx):
+        flt = req.q("filter") if req.q("filter") in PENSIUN_FILTERS else "all"
+        edata = self.employee_data()
+        rows = self.rows(edata)
+        for r in rows:
+            r["nip"] = ""
+        counts = {"all": sum(1 for r in rows if r["sortdate"] is not None)}
+        for k in PENSIUN_FILTERS[1:]:
+            counts[k] = sum(1 for r in rows if self.match_filter(r, k))
+        if flt == "all":
+            rows = [r for r in rows if r["sortdate"] is not None]
+        else:
+            rows = [r for r in rows if self.match_filter(r, flt)]
+        rows.sort(key=self.pensiun_key)
+        total = len(rows)
+        pages = max(1, -(-total // 50))
+        try:
+            page = min(max(1, int(req.q("page", "1"))), pages)
+        except ValueError:
+            page = 1
+        notes = list(edata[2])
+        if not os.path.exists(self.employees.path):
+            notes.append("Belum ada data pegawai (berkas employees.json belum dibuat). Isi lewat tombol Kelola di tiap akun atau impor dari CSV.")
+        d = {"rows": rows[(page - 1) * 50: page * 50], "filter": flt, "counts": counts, "total": total, "pages": pages, "page": page,
+             "notes": notes, "cats": edata[1].ordered(), "cats_source": edata[1].source,
+             "convention": self.cfg.pensiun_convention, "warn_months": self.cfg.pensiun_warn_months,
+             "contract_days": self.cfg.pensiun_contract_warn_days, "today": datetime.date.today()}
+        return Response(200, views.pensiun_page(ctx, d))
+
+    # ---- impor CSV pegawai (dua tahap) ---------------------------------
+    def _import_path(self, iid):
+        return os.path.join(self.cfg.data_dir, "import-%s.json" % iid)
+
+    def _import_purge(self, now=None):
+        """Buang berkas pratinjau yang sudah kedaluwarsa (saat pratinjau baru dibuat dan oleh maintenance_loop tiap beberapa menit)."""
+        now = time.time() if now is None else now
+        try:
+            names = os.listdir(self.cfg.data_dir)
+        except OSError:
+            return
+        for n in names:
+            if not re.fullmatch(r"import-[0-9a-f]{32}\.json", n, re.ASCII):
+                continue
+            path = os.path.join(self.cfg.data_dir, n)
+            try:
+                if now - os.stat(path).st_mtime > IMPORT_TTL:
+                    os.unlink(path)
+            except OSError:
+                pass
+
+    @route("GET", IMPORT_PATH, "super")
+    def import_get(self, req, sess, ctx):
+        return Response(200, views.import_page(ctx))
+
+    @route("POST", IMPORT_PATH, "super")
+    def import_post(self, req, sess, ctx):
+        if req.bad_body or "berkas" not in req.files:
+            self.log(sess, req, "impor_pegawai_pratinjau", "", "gagal")
+            return Response(400, views.import_page({**ctx, "flash": [("err", "Unggahan tidak terbaca. Pilih berkas CSV lalu coba lagi.", None)]}))
+        data = req.files["berkas"]
+        if not data.strip():
+            self.log(sess, req, "impor_pegawai_pratinjau", "", "gagal")
+            return Response(400, views.import_page({**ctx, "flash": [("err", "Berkas kosong. Pilih berkas CSV.", None)]}))
+        db, cats, _w = self.employee_data()
+        accounts = set(e for e, _ in self.store.list_accounts())
+        res = employees_import.parse(data, self.cfg.domain, accounts)
+        employees_import.preview(res, self.employees, cats, sess.user)
+        self._import_purge()
+        iid = None
+        if not res.fatal and res.rows:
+            iid = secrets.token_hex(16)
+            atomic_write(self._import_path(iid), json.dumps({
+                "user": sess.user, "exp": int(time.time()) + IMPORT_TTL, "rows": [[n, em, f] for n, em, f in res.rows],
+                "errors": [[n, m] for n, m in res.errors]}), 0o600)
+        self.log(sess, req, "impor_pegawai_pratinjau", "%d valid, %d galat, %d dilewati" % (len(res.rows), len(res.errors), res.skipped),
+                 "gagal" if res.fatal else "ok")
+        return Response(200, views.import_page(ctx, {"res": res, "id": iid, "ttl": IMPORT_TTL // 60}))
+
+    @route("POST", IMPORT_PATH + "/apply", "super")
+    def import_apply(self, req, sess, ctx):
+        iid = req.f("id")
+        fail = lambda text: self.back(sess, req, "err", text, to=IMPORT_PATH)
+        if not IMPORT_ID_RE.fullmatch(iid):
+            return fail("Pratinjau tidak ditemukan. Unggah berkas lagi.")
+        path = self._import_path(iid)
+        try:
+            with open(path, encoding="utf-8") as f:
+                raw = json.load(f)
+        except (OSError, ValueError):
+            return fail("Pratinjau tidak ditemukan atau sudah dipakai. Unggah berkas lagi.")
+        finally:
+            try:
+                os.unlink(path)    # dipakai sekali: dikonsumsi apa pun hasilnya
+            except OSError:
+                pass
+        if not isinstance(raw, dict) or raw.get("user") != sess.user:
+            self.log(sess, req, "impor_pegawai", "", "ditolak")
+            return fail("Pratinjau ini bukan milik sesi Anda. Unggah berkas lagi.")
+        if int(raw.get("exp", 0)) < time.time():
+            self.log(sess, req, "impor_pegawai", "", "kedaluwarsa")
+            return fail("Pratinjau kedaluwarsa (lebih dari 15 menit). Unggah berkas lagi.")
+        accounts = set(e for e, _ in self.store.list_accounts())
+        res = employees_import.ImportResult()
+        res.errors = [(int(n), str(m)) for n, m in raw.get("errors", [])]
+        for n, em, f in raw.get("rows", []):
+            if em in accounts:
+                res.rows.append((int(n), em, {k: v for k, v in f.items() if k in employees.FIELDS}))
+            else:
+                res.errors.append((int(n), "Akun %s sudah tidak ada." % em))
+        _db, cats, _w = self.employee_data()
+        skip = req.f("skip") == "1"
+        try:
+            applied, errors = employees_import.apply(res, self.employees, cats, sess.user, skip_errors=skip)
+        except EmployeeError as ex:
+            self.log(sess, req, "impor_pegawai", "", "gagal")
+            return fail(str(ex))
+        if errors and not skip:
+            self.log(sess, req, "impor_pegawai", "%d galat" % len(errors), "gagal")
+            return fail("Ada %d baris bergalat, tidak ada data yang ditulis. Perbaiki CSV atau centang lewati baris galat, lalu unggah lagi." % len(errors))
+        self.log(sess, req, "impor_pegawai", "%d baris, %d dilewati" % (applied, len(errors)))
+        self.export_pensiun()
+        msg = "Impor selesai: %d akun diperbarui" % applied
+        return self.back(sess, req, "ok", msg + (", %d baris galat dilewati." % len(errors) if errors else "."), to="/pensiun")
+
+    @route("POST", "/account/employee", "super")
+    def account_employee(self, req, sess, ctx):
+        email = self.need_account(req.f("email"))
+        to = "/account?email=" + quote(email)
+        fields = {k: req.f(k).strip() for k in employees.FIELDS}
+        clear = tuple(k for k in employees.FIELDS if not fields[k])
+        _db, cats, _w = self.employee_data()
+        try:
+            before = self.employees.get(email) or {}
+            rec = self.employees.set(email, fields, sess.user, cats, clear=clear)
+            if not any(rec.get(k) for k in employees.FIELDS):
+                self.employees.delete(email)
+        except EmployeeError as ex:
+            self.log(sess, req, "ubah_pegawai", email, "gagal")
+            return self.back(sess, req, "err", str(ex), to=to)
+        changed = [k for k in employees.FIELDS if before.get(k, "") != rec.get(k, "")] if rec else []
+        self.log(sess, req, "ubah_pegawai", "%s: %s" % (email, ",".join(changed) or "tanpa perubahan"))
+        self.export_pensiun()
+        return self.back(sess, req, "ok", "Data pegawai %s disimpan." % email, to=to)
+
+    # ---- arsip dan pembersihan -------------------------------------------
+    @route("GET", "/mailops", "super")
+    def mailops_get(self, req, sess, ctx):
+        d = {"state": self.mailops.state(), "age": self.mailops.age(), "jobs": self.mailops.jobs(),
+             "archives": self.mailops.archives(), "results": self.mailops.results()[:15],
+             "purge": self.cfg.purge_enabled, "grace": self.cfg.purge_grace_days, "now": int(time.time())}
+        return Response(200, views.mailops_page(ctx, d))
+
+    @route("POST", "/mailops", "super")
+    def mailops_refresh(self, req, sess, ctx):
+        try:
+            self.mailops.submit_refresh()
+        except MailOpsError as ex:
+            self.log(sess, req, "mailops_perbarui", "", "gagal")
+            return self.back(sess, req, "err", str(ex), to="/mailops")
+        self.log(sess, req, "mailops_perbarui")
+        return self.back(sess, req, "ok", "Permintaan pembaruan laporan dikirim. Muat ulang halaman beberapa detik lagi.", to="/mailops")
+
+    @route("POST", "/mailops/cancel", "super")
+    def mailops_cancel(self, req, sess, ctx):
+        email = req.f("email").strip().lower()
+        if not validators.valid_email(email, self.cfg.domain):
+            return self.back(sess, req, "err", "Alamat surel tidak valid.", to="/mailops")
+        try:
+            self.mailops.submit_cancel(email)
+        except MailOpsError as ex:
+            self.log(sess, req, "pembersihan_batal", email, "gagal")
+            return self.back(sess, req, "err", str(ex), to="/mailops")
+        self.log(sess, req, "pembersihan_batal", email)
+        return self.back(sess, req, "ok", "Permintaan pembatalan pembersihan %s dikirim. Muat ulang halaman beberapa detik lagi." % email, to="/mailops")
+
+    def grace_text(self):
+        d = self.cfg.purge_grace_days
+        return "setelah masa tenggang %d hari" % d if d else "segera"
+
+    def finish_delete(self, sess, req, emails, archive):
+        """Setelah akun terhapus: hapus data pegawai, kirim permintaan arsip/pembersihan (design.md bagian 5).
+        Akun sudah terhapus lebih dulu; kegagalan kirim hanya memberi peringatan. Mengembalikan (jenis flash, teks)."""
+        failed, emp_fail = [], False
+        for em in emails:
+            try:
+                if self.employees.delete(em):
+                    self.log(sess, req, "hapus_pegawai", em)
+            except EmployeeError:
+                emp_fail = True
+            if not (self.cfg.purge_enabled or archive):
+                continue
+            try:
+                self.mailops.submit_retire(em, archive)
+            except MailOpsError:
+                failed.append(em)
+                self.log(sess, req, "bersihkan_gagal", em, "gagal")
+                continue
+            if archive:
+                self.log(sess, req, "arsip_diminta", em)
+            if self.cfg.purge_enabled:
+                self.log(sess, req, "pembersihan_diminta", em, "grace %d hari" % self.cfg.purge_grace_days)
+        self.export_pensiun()
+        n = len(emails)
+        head = "Akun %s dihapus." % emails[0] if n == 1 else "%d akun dihapus." % n
+        if not self.cfg.purge_enabled and not archive:
+            text = head + " Data surel di disk perlu dibersihkan manual."
+        elif self.cfg.purge_enabled and archive:
+            text = head + " Isi kotak surel akan diarsipkan, lalu data surel dibersihkan %s." % self.grace_text()
+        elif self.cfg.purge_enabled:
+            text = head + " Data surel dibersihkan otomatis %s (batalkan di menu Arsip & pembersihan)." % self.grace_text()
+        else:
+            text = head + " Isi kotak surel akan diarsipkan. Pembersihan otomatis dimatikan (MAILBOX_PURGE_ENABLED=0), data surel di disk tetap perlu dibersihkan manual."
+        if failed:
+            sess.flash.append(("err", "Peringatan: permintaan arsip/pembersihan gagal dikirim untuk %s. Akun tetap terhapus dan data surelnya masih di disk. "
+                               "Periksa folder mailops dan mailserver, lalu bersihkan manual (docs/PENSIUN-DAN-ARSIP.md)." % ", ".join(failed[:5]), None))
+        if emp_fail:
+            sess.flash.append(("err", "Peringatan: data pegawai tidak bisa dihapus karena employees.json bermasalah.", None))
+        return "ok", text
 
     @route("POST", "/accounts/bulk-delete", "super")
     def bulk_delete(self, req, sess, ctx):
@@ -650,12 +979,17 @@ class App:
                 emails.append(em)
         if not emails:
             return self.back(sess, req, "err", "Tidak ada akun yang dipilih.", to="/accounts")
+        archive = req.f("archive") == "1"
         if req.f("confirm") != "ya":
-            return Response(200, views.bulk_confirm_page(ctx, emails))
+            return Response(200, views.bulk_confirm_page(ctx, emails, self.delete_info()))
         for em in emails:
             self.store.delete_account(em)
-            self.log(sess, req, "hapus_akun", em)
-        return self.back(sess, req, "ok", "%d akun dihapus. Data surel di disk perlu dibersihkan manual." % len(emails), to="/accounts")
+            self.log(sess, req, "hapus_akun", em + (" arsip" if archive else ""))
+        kind, text = self.finish_delete(sess, req, emails, archive)
+        return self.back(sess, req, kind, text, to="/accounts")
+
+    def delete_info(self):
+        return {"purge": self.cfg.purge_enabled, "grace": self.cfg.purge_grace_days}
 
     @staticmethod
     def emails_from(req):
@@ -680,8 +1014,18 @@ class App:
         rs = self.store.get_restrictions(email)
         auto = self.autosuspend.records().get(email)
         hb = self.autosuspend.heartbeat() if self.cfg.auto_suspend else ("off", None)
-        return Response(200, views.account_page(ctx, {"email": email, "auto": auto, "auto_cfg": self.autosuspend_cfg(), "auto_hb": hb, "used": used, "quota": q, "pct": views.pct(used, q),
-                                                      "disabled": dis, "last": self.last.get().get(email),
+        db, cats, notes = self.employee_data()
+        rec = db.get(email) or {}
+        if sess.role != "superadmin":   # helpdesk: NIP dan tanggal lahir disamarkan di server, tidak hanya di tampilan
+            rec = {k: v for k, v in rec.items() if k not in ("nip", "tgl_lahir")}
+            rec["nip_mask"] = emp_mask(db.get(email))
+            rec["tgl_mask"] = "****-**-**" if (db.get(email) or {}).get("tgl_lahir") else ""
+        st = employees.status(db.get(email) or {}, datetime.date.today(), self.cfg, cats)
+        return Response(200, views.account_page(ctx, {"email": email, "emp": rec, "emp_status": st, "cats": cats.ordered(), "emp_notes": notes,
+                                                      "grace": self.cfg.purge_grace_days, "purge": self.cfg.purge_enabled,
+                                                      "inactive": self.last.inactive(email, time.time(), self.cfg.inactive_days),
+                                                      "auto": auto, "auto_cfg": self.autosuspend_cfg(), "auto_hb": hb, "used": used, "quota": q, "pct": views.pct(used, q),
+                                                      "disabled": dis, "last": fmt_epoch(self.last.get().get(email)) or None,
                                                       "send": rs["send"], "receive": rs["receive"],
                                                       "webmail": self.cfg.webmail_url}))
 
@@ -702,7 +1046,7 @@ class App:
 
     @route("GET", "/accounts/new", "super")
     def new_get(self, req, sess, ctx):
-        return Response(200, views.new_account_page(ctx, self.cfg.domain, self.cfg.default_quota_mb))
+        return Response(200, views.new_account_page(ctx, self.cfg.domain, self.cfg.default_quota_mb, cats=self.employee_data()[1].ordered()))
 
     def parse_quota(self, text, unit="mb"):
         """MB dari isian kuota. unit: mb | gb | unlimited (0 = tanpa batas, Dovecot quota_storage_size 0)."""
@@ -734,13 +1078,32 @@ class App:
             email = "%s@%s" % (local, self.cfg.domain)
             mb = self.parse_quota(req.f("quota_mb"), req.f("quota_unit", "mb"))
             pw, show = self.pick_password(req, local)
+            # Data pegawai divalidasi penuh SEBELUM akun dibuat agar tidak ada akun setengah jadi
+            efields = {k: req.f(k).strip() for k in employees.FIELDS}
+            has_emp = any(efields.values())
+            _db, cats, _w = self.employee_data()
+            if has_emp:
+                try:
+                    employees.merge_record(self.employees.all(), email, efields, sess.user, cats, datetime.date.today())
+                except EmployeeError as ex:
+                    raise StoreError(str(ex))
             self.store.add_account(email, sha512crypt.hash_password(pw), mb)
         except StoreError as ex:
             self.log(sess, req, "tambah_akun", local[:64], "gagal")
+            keep = {"local": local, "quota_mb": req.f("quota_mb")}
+            keep.update({k: req.f(k).strip() for k in employees.FIELDS})
             return Response(400, views.new_account_page({**ctx, "flash": [("err", str(ex), None)]}, self.cfg.domain,
-                                                         self.cfg.default_quota_mb, {"local": local, "quota_mb": req.f("quota_mb")}))
+                                                         self.cfg.default_quota_mb, keep, cats=self.employee_data()[1].ordered()))
         self.log(sess, req, "tambah_akun", email)
-        return self.back(sess, req, "ok", "Akun %s dibuat." % email, pw if show else None, "/account?email=" + quote(email))
+        warn_emp = ""
+        if has_emp:
+            try:
+                rec = self.employees.set(email, efields, sess.user, cats)
+                self.log(sess, req, "ubah_pegawai", "%s: %s" % (email, ",".join(k for k in employees.FIELDS if rec.get(k))))
+            except EmployeeError:
+                warn_emp = " Data pegawai belum tersimpan, isi lewat tombol Kelola."
+        self.export_pensiun()
+        return self.back(sess, req, "ok", "Akun %s dibuat.%s" % (email, warn_emp), pw if show else None, "/account?email=" + quote(email))
 
     @route("POST", "/account/password", "any")
     def account_password(self, req, sess, ctx):
@@ -855,9 +1218,11 @@ class App:
         email = self.need_account(req.f("email"))
         if req.f("confirm").strip().lower() != email:
             return self.back(sess, req, "err", "Konfirmasi tidak cocok. Akun tidak dihapus.", to="/account?email=" + quote(email))
+        archive = req.f("archive") == "1"
         self.store.delete_account(email)
-        self.log(sess, req, "hapus_akun", email)
-        return self.back(sess, req, "ok", "Akun %s dihapus. Data surel di disk perlu dibersihkan manual." % email, to="/accounts")
+        self.log(sess, req, "hapus_akun", email + (" arsip" if archive else ""))
+        kind, text = self.finish_delete(sess, req, [email], archive)
+        return self.back(sess, req, kind, text, to="/accounts")
 
     # ---- alias -----------------------------------------------------
     @route("GET", "/aliases", "super")
@@ -1050,6 +1415,33 @@ class App:
         return redirect("/login", [("Set-Cookie", self.cookie_header("", clear=True))])
 
 
+def parse_multipart(ctype, body):
+    """Urai multipart/form-data dengan paket email pustaka standar (cgi dihapus di Python 3.13).
+
+    Mengembalikan (form, files, rusak). Bagian dengan filename menjadi berkas (bytes), selain itu kolom teks.
+    Maksimal 8 bagian; cacat struktur (defects) atau bagian tanpa nama membuat seluruh unggahan dianggap rusak."""
+    try:
+        msg = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(
+            b"Content-Type: " + ctype.encode("latin-1", "replace") + b"\r\nMIME-Version: 1.0\r\n\r\n" + body)
+        if not msg.is_multipart() or msg.defects:
+            return {}, {}, True
+        form, files = {}, {}
+        for i, part in enumerate(msg.iter_parts()):
+            if i >= 8 or part.defects:
+                return {}, {}, True
+            name = part.get_param("name", header="content-disposition")
+            if not name or part.get_content_disposition() != "form-data":
+                return {}, {}, True
+            data = part.get_payload(decode=True) or b""
+            if part.get_filename() is not None:
+                files[name] = data
+            else:
+                form.setdefault(name, []).append(data.decode("utf-8", errors="replace"))
+        return form, files, False
+    except Exception:  # noqa: BLE001 - unggahan rusak apa pun bentuknya ditolak dengan 400, bukan 500
+        return {}, {}, True
+
+
 def make_handler(app: App):
     class Handler(BaseHTTPRequestHandler):
         server_version = "AdminPanel"
@@ -1080,21 +1472,28 @@ def make_handler(app: App):
                 k, _, v = item.strip().partition("=")
                 if k:
                     cookies[k] = v
-            form = {}
+            form, files, bad = {}, {}, False
             if self.command == "POST":
                 try:
                     n = int(self.headers.get("Content-Length", "0"))
                 except ValueError:
                     n = -1
-                if n < 0 or n > app.cfg.max_body:
+                multipart = parts.path == IMPORT_PATH   # satu-satunya rute dengan unggahan berkas
+                if n < 0 or n > (IMPORT_BODY_MAX if multipart else app.cfg.max_body):
                     self.close_connection = True
                     return self._send(Response(413, "Permintaan terlalu besar.", "text/plain; charset=utf-8"))
-                if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/x-www-form-urlencoded":
+                ctype = self.headers.get("Content-Type", "")
+                if multipart and ctype.split(";")[0].strip().lower() == "multipart/form-data":
+                    form, files, bad = parse_multipart(ctype, self.rfile.read(n))
+                    if bad:
+                        return self._send(Response(400, "Unggahan tidak terbaca.", "text/plain; charset=utf-8"))
+                elif multipart or ctype.split(";")[0].strip() != "application/x-www-form-urlencoded":
                     return self._send(Response(415, "Tipe konten tidak didukung.", "text/plain; charset=utf-8"))
-                raw = self.rfile.read(n).decode("utf-8", errors="replace")
-                form = parse_qs(raw, keep_blank_values=True, max_num_fields=130)
+                else:
+                    raw = self.rfile.read(n).decode("utf-8", errors="replace")
+                    form = parse_qs(raw, keep_blank_values=True, max_num_fields=130)
             req = Request(self.command, parts.path, parse_qs(parts.query, keep_blank_values=True, max_num_fields=30),
-                          form, self.headers, cookies, app.client_ip(self.client_address[0], self.headers))
+                          form, self.headers, cookies, app.client_ip(self.client_address[0], self.headers), files, bad)
             try:
                 resp = app.handle(req)
             except Exception as ex:  # jangan bocorkan detail ke klien, tetapi catat jejak lengkap ke stderr

@@ -70,6 +70,8 @@ Kuota diatur dengan angka dan satuan MB atau GB, atau Tanpa batas (batas 10 MB s
 
 ## Antrean tahan
 
+Catatan: pola yang sama (panel menulis `req/`, pekerja root di mailserver membaca dan melapor ke `out/`) dipakai sejak 1.1.0 untuk arsip dan pembersihan kotak surel, lihat [PENSIUN-DAN-ARSIP.md](PENSIUN-DAN-ARSIP.md#9-menghapus-akun-arsip-masa-tenggang-pembersihan).
+
 Panel tidak punya akses ke Postfix. Alurnya:
 
 1. Panel menulis satu berkas `data/holdq/req/<32 hex>.req` berisi satu baris.
