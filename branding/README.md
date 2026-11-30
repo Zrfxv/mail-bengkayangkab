@@ -54,7 +54,7 @@ Diambil dari lambang daerah. Ubah di blok `:root` pada `custom.css`. Warna tombo
 | Variabel | Nilai | Pemakaian |
 |----------|-------|-----------|
 | `--brand` | `#0f5132` | Hijau tua: menu, tombol utama, tautan |
-| `--accent` | `#f2b705` | Emas: garis aksen (jangan untuk teks di atas putih) |
+| `--accent` | `#f2b705` | Emas: hanya garis aksen dekoratif di tepi atas halaman login (bukan untuk fokus, bayangan, atau tombol Tulis) |
 | `--danger` | `#b42318` | Merah: peringatan, hapus, pesan bertanda |
 
 Mode gelap diatur lewat kelas `dark-mode` pada `<html>` yang dipasang Elastic. Kelas itu mengikuti pengaturan perangkat (`prefers-color-scheme`) sampai pengguna menekan tombol Mode gelap di rel menu (disimpan di cookie `colorMode`). Karena itu variabel gelap di `custom.css` ada di `html.dark-mode`, bukan di `@media (prefers-color-scheme)`. Kontras teks utama dihitung di atas 4,5:1 (WCAG AA), tetapi belum diperiksa dengan alat ukur di browser.
@@ -67,16 +67,16 @@ Sesudah:
 
 | Area | Perubahan |
 |---|---|
-| Login | Latar terang berlapis cahaya hijau dan emas, kartu bersudut 28 px dengan bayangan lembut, judul "Webmail Pemerintah Kabupaten Bengkayang", tombol masuk berbentuk pil. Garis hijau-emas di tepi atas. |
+| Login | Latar terang berlapis cahaya hijau, kartu bersudut 28 px dengan bayangan lembut, judul "Email Resmi Pemerintah Kabupaten Bengkayang" dan catatan "Lupa password? Silakan hubungi Diskominfo Kabupaten Bengkayang." (HTML dari plugin `branding`, hook `template_object_loginform`), tombol masuk berbentuk pil. Garis hijau-emas di tepi atas. |
 | Rel menu kiri | Latar menyatu dengan halaman, ikon dalam "pil" yang terisi hijau muda saat dipilih (gaya Gmail). Label kecil di bawah ikon. Lambang di atas. |
-| Tombol Tulis | Pil besar di atas daftar folder (dibuat `custom.js`). Warnanya mengikuti mode: terang = hijau lambang dengan teks putih (kontras 9,4:1) dan cincin emas, gelap = hijau gelap dengan teks emas (kontras 7,2:1). Warna diatur variabel `--compose-*` di `:root` dan `html.dark-mode`. Di layar di bawah 1201 px, atau bila JS gagal, tombol berbentuk kotak di rel menu. Di ponsel berupa tombol melayang. |
+| Tombol Tulis | Pil besar di atas daftar folder (dibuat `custom.js`). Warnanya mengikuti mode: terang = putih dengan ikon hijau tua (kontras 9:1) dan bayangan lembut, gelap = hijau gelap dengan ikon dan garis tepi putih. Tanpa warna emas. Warna diatur variabel `--compose-*` di `:root` dan `html.dark-mode`. Di layar di bawah 1201 px, atau bila JS gagal, tombol berbentuk kotak di rel menu. Di ponsel berupa tombol melayang. |
 | Kuota | Batang penyimpanan di dasar sidebar dengan teks `1,2 GB dari 2 GB (60%)`. Hijau, kuning tua mulai 80%, merah mulai 90% (`--quota-*`, terang dan gelap). Tampil hanya bila server melaporkan kuota (lihat docs/MENGELOLA-AKUN.md bagian 5a). |
 | Sidebar folder | Tanpa latar dan garis, folder berbentuk pil, folder terpilih berlatar hijau muda dan tulisan hijau tebal, jumlah belum dibaca berupa angka polos. Lingkaran inisial dan nama pengguna di atas. |
 | Daftar pesan | Disajikan sebagai kartu putih bersudut 18 px dengan bayangan. Baris belum dibaca: putih dan tebal. Baris sudah dibaca: abu-abu sangat muda. Baris tinggi 60 sampai 70 px (nyaman). |
 | Kotak cari | Pil abu-hijau muda di atas daftar, berbayang dan berbingkai hijau saat fokus. |
 | Panel baca | Kartu putih bersudut, subjek besar tipis, foto kontak bulat. |
 | Tulis surel | Kartu dengan bayangan lebih dalam dan jarak dari tepi, tombol Kirim berbentuk pil. |
-| Mode gelap | Hijau kehitaman, kartu sedikit lebih terang dari latar, tombol Tulis hijau gelap bertulisan emas. |
+| Mode gelap | Hijau kehitaman, kartu sedikit lebih terang dari latar, tombol Tulis hijau gelap berikon dan garis tepi putih. |
 | Ponsel | Satu kolom penuh, tanpa kartu melayang, tombol sentuh minimal 44 px. |
 
 ### Keterbatasan yang jujur
@@ -140,3 +140,13 @@ Bila CSP memblokir sesuatu setelah perubahan, lihat konsol browser (F12) dan [do
 5. Teks di halaman login (nama instansi dan teks bantuan) ada di aturan `#login-form form::before` dan `::after` pada `custom.css`.
 
 Selector disusun dari kode Elastic 1.7.7 (`templates/*.html`, `styles/*.less`). Selector Elastic dapat berbeda antarversi. Setelah menaikkan versi image Roundcube, periksa ulang halaman login, daftar pesan dan mode gelap.
+
+## Perbaikan login dan tombol Tulis
+
+Selektor yang diubah di `custom.css`:
+
+- `--focus` dan `--focus-ring` kini hijau (terang `#0f5132`, gelap `#5fcf97`), bukan biru. Aturan fokus global untuk `input` dan `textarea` tidak lagi memakai `outline`, sehingga kotak biru pada kolom Username (fokus otomatis saat halaman dibuka) hilang. Gantinya border hijau dan cincin tipis.
+- `#login-form .form-control:focus`, `#login-form input:focus`: fokus kolom login.
+- `#rcmloginsubmit`, `.btn.btn-primary`, `.button.mainaction` (normal, hover, aktif, fokus): hijau di mode terang dan gelap.
+- `--compose-*`, `a.gm-compose`, `#layout-menu #taskmenu .action-buttons a.compose`, `.floating-action-buttons a.button`: tanpa emas. Terang putih berikon hijau tua, gelap hijau gelap berikon dan bergaris putih.
+- Cahaya emas pada latar login diganti hijau lembut. Emas tersisa hanya di `--accent` (garis tipis atas login) dan warna peringatan kuota 80% (batang kuota, bukan kontrol interaktif).

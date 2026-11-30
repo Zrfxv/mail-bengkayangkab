@@ -10,6 +10,20 @@ class branding extends rcube_plugin
     public function init()
     {
         $this->add_hook('render_page', [$this, 'render_page']);
+        $this->add_hook('template_object_loginform', [$this, 'login_form']);
+    }
+
+    /**
+     * Teks halaman login sebagai HTML biasa (tanpa skrip, aman untuk CSP).
+     * Penataan ada di branding/custom.css (.gm-login-title, .gm-login-sub, .gm-login-note).
+     */
+    public function login_form($args)
+    {
+        $head = '<h2 class="gm-login-title">Email Resmi Pemerintah Kabupaten Bengkayang</h2>'
+            . '<p class="gm-login-sub">Masuk dengan alamat email dan kata sandi instansi Anda.</p>';
+        $note = '<p class="gm-login-note">Lupa password? Silakan hubungi Diskominfo Kabupaten Bengkayang.</p>';
+        $args['content'] = $head . $args['content'] . $note;
+        return $args;
     }
 
     public function render_page($args)
