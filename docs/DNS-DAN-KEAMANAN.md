@@ -12,6 +12,8 @@ Audit keamanan lengkap, daftar periksa, dan perintah verifikasi ada di [KEAMANAN
 
 Ganti `IP_PUBLIK` dengan IP server baru.
 
+Tabel dengan sumber nilai, kolom Zone Editor cPanel, dan cara verifikasi ada di [DNS-PINDAH-RECORD.md](DNS-PINDAH-RECORD.md). Semua nilai dapat dicetak dengan `scripts/print-dns.sh`.
+
 | Tipe | Nama | Nilai |
 |---|---|---|
 | A | mail.bengkayangkab.go.id | IP_PUBLIK |

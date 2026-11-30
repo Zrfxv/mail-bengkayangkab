@@ -55,6 +55,9 @@ Server baru dapat disiapkan dan diuji lebih dulu sementara cPanel tetap melayani
 - [Migrasi dan cutover bertahap, rollback](docs/MIGRASI-CUTOVER.md)
 - [Audit keamanan, risiko sisa, dan verifikasi](docs/KEAMANAN.md)
 - [DNS, TLS, MTA-STS, dan keamanan jaringan](docs/DNS-DAN-KEAMANAN.md)
+- [Memindahkan rekaman DNS ke server baru: tabel nilai, sumber, kolom cPanel, verifikasi (`scripts/print-dns.sh`)](docs/DNS-PINDAH-RECORD.md)
+- [Mailcow dibandingkan dengan stack ini](docs/MAILCOW-VS-STACK-INI.md)
+- [Memperbarui deploy yang sudah berjalan](docs/PANDUAN-DEPLOY.md#18-memperbarui-deploy-yang-sudah-berjalan)
 - [Pindah server, backup terjadwal](docs/PINDAH-SERVER.md)
 - [Logo, tema, dan pratinjau](branding/README.md)
 

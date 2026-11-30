@@ -2,6 +2,8 @@
 
 Ya, webmail baru dapat disiapkan dan diisi surel lebih dulu. cPanel tetap melayani email dan DNS sampai semuanya siap. DNS `mail` dialihkan terakhir.
 
+Daftar rekaman DNS lengkap dengan sumber nilai dan kolom cPanel: [DNS-PINDAH-RECORD.md](DNS-PINDAH-RECORD.md).
+
 ## Gambaran
 
 1. Siapkan server baru (DNS belum berubah).

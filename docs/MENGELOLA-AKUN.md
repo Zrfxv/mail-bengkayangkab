@@ -110,7 +110,20 @@ Periksa hasilnya dengan `sudo docker exec mailserver doveadm quota get -u nama@b
 
 ## 6. Alias dan penerusan
 
-Alias adalah alamat tambahan yang menerima surel lalu mengantarkannya ke kotak surel lain.
+### Apa itu alias
+
+Alias adalah alamat tambahan yang menerima surel lalu mengantarkannya ke kotak surel lain, di dalam server ini atau ke alamat di luar. Alias **bukan akun**: tidak punya password, tidak bisa dipakai login ke webmail, dan tidak punya penyimpanan atau kuota sendiri. Surel yang masuk ke alias langsung muncul di kotak surel tujuannya dan memakai kuota tujuan itu. Satu alias dapat diarahkan ke beberapa tujuan sekaligus. Satu kotak surel dapat punya banyak alias.
+
+Contoh pemakaian di instansi pemerintah daerah:
+
+| Alias | Tujuan | Kegunaan |
+|---|---|---|
+| `info@bengkayangkab.go.id` | `budi@bengkayangkab.go.id` | Alamat umum untuk masyarakat. Bila petugasnya berganti, cukup ubah tujuan, alamat di brosur dan situs tetap sama |
+| `humas@bengkayangkab.go.id` | `sari@...` dan `andi@...` | Surel humas diterima dua staf sekaligus |
+| `redaksi@bengkayangkab.go.id` | `staf1@...`, `staf2@...`, `staf3@...` | Kiriman berita atau naskah ke satu alamat, dibaca beberapa staf |
+| `postmaster@bengkayangkab.go.id` | akun admin teknis | Lihat bagian 7. Cukup alias bila admin sudah punya kotak surel sendiri |
+
+Cara membuat: menu **Alias** di panel admin (superadmin), atau perintah berikut. Mengirim **dari** alamat alias memerlukan pengaturan tambahan (identitas di webmail), karena alias hanya mengatur surel yang masuk.
 
 ```bash
 sudo docker exec mailserver setup alias list
@@ -129,11 +142,22 @@ Catatan penerusan eksternal:
 - Surel yang diteruskan ke penyedia lain (mis. Gmail) dapat gagal SPF di tujuan karena pengirim aslinya bukan server ini. Bila banyak yang masuk spam atau ditolak, pertimbangkan tidak meneruskan.
 - Pengguna dapat membuat aturan penerusan sendiri dan balasan otomatis (cuti) di webmail: **Pengaturan > Filter** dan **Pengaturan > Balasan otomatis** (plugin `managesieve` aktif, terhubung ke port 4190 di mailserver).
 
-## 7. Akun postmaster/admin
+## 7. Akun postmaster
 
-Tidak ada akun "admin" khusus. `POSTMASTER_ADDRESS` di `docker-compose.yml` diisi dari `ADMIN_EMAIL` di `.env` (bawaan `postmaster@bengkayangkab.go.id`). Alamat itu menerima laporan DMARC dan TLS-RPT serta pemberitahuan sistem, jadi akunnya harus ada. Buat dengan CSV atau `setup email add` seperti di atas. Pengelolaan akun tetap lewat terminal server, bukan lewat akun ini.
+Tidak ada akun "admin" khusus untuk surel. `POSTMASTER_ADDRESS` di `docker-compose.yml` diisi dari `ADMIN_EMAIL` di `.env` (bawaan `postmaster@bengkayangkab.go.id`).
 
-`scripts/setup.sh` hanya mencetak catatan bila akun `ADMIN_EMAIL` belum ada.
+**Membuatnya lewat panel admin sudah benar.** Menu **Akun**, tombol **+ Tambah akun**, isi `postmaster` sebagai nama sebelum `@`, password kuat, dan kuota. Hasilnya sama dengan `setup email add` atau CSV, karena panel menulis berkas akun yang sama dengan yang dibaca DMS. Tidak ada langkah tambahan. Sesudahnya, periksa dengan `docker exec mailserver setup email list`.
+
+**Mengapa akun ini harus ada:**
+
+- `ADMIN_EMAIL` dipakai sebagai alamat `rua` pada rekaman DMARC dan TLS-RPT (`scripts/print-dns.sh`, `scripts/setup.sh`). Laporan harian dari Google, Microsoft, dan penyedia lain dikirim ke alamat itu. Tanpa kotak surel, laporan ditolak dan Anda tidak melihat siapa yang memalsukan domain atau kegagalan TLS saat MTA-STS diperketat.
+- RFC 5321 bagian 4.5.1 mewajibkan setiap domain yang menerima surel menerima surel untuk `postmaster` (tanpa membedakan huruf besar atau kecil). Server lain dan operator memakainya untuk melaporkan masalah pengiriman.
+- RFC 2142 menetapkan alamat peran standar (`postmaster`, `abuse`, `hostmaster`, `webmaster`, dan lain-lain) yang diharapkan ada. Penyedia dan pihak yang memeriksa penyalahgunaan sering menulis ke `abuse@` dan `postmaster@`.
+- DMS juga mengirim peringatan kuota dan pemberitahuan sistem dari alamat ini (`config/dms/quota-warning.sh`).
+
+Pastikan seseorang membaca kotak surel itu secara berkala, atau buat alias dari `abuse@`, `hostmaster@`, dan `webmaster@` ke `postmaster@` (menu **Alias**). Bila `ADMIN_EMAIL` diubah, buat akunnya, jalankan ulang `scripts/print-dns.sh`, dan perbarui rekaman `_dmarc` dan `_smtp._tls`.
+
+`scripts/setup.sh` hanya mencetak catatan bila akun `ADMIN_EMAIL` belum ada. Pengelolaan akun lain tetap lewat panel, bukan lewat akun ini.
 
 ## 8. Mengapa pengguna belum bisa ganti password sendiri di webmail
 
@@ -204,8 +228,8 @@ Pendaftaran 2FA (TOTP) hanya dapat dimulai dengan **token pendaftaran** sekali p
 
 | Tugas | Cara |
 |---|---|
-| Cari alamat email pengguna yang lupa | Menu **Akun**, ketik sebagian nama di kolom cari. Daftar menampilkan alamat, kuota, pemakaian, dan login terakhir (bila terbaca dari log) |
-| Tambah akun | **Akun** > **Tambah akun** (superadmin). Isi nama sebelum `@`, password, dan kuota (bawaan `DEFAULT_QUOTA_MB`). Akun aktif dalam beberapa detik |
+| Cari alamat email pengguna yang lupa | Menu **Akun** (halaman gaya cPanel: jumlah akun, kolom cari, tab filter, tabel dapat diurutkan, hapus massal), ketik sebagian nama di kolom cari. Daftar menampilkan alamat, kuota, pemakaian, dan login terakhir (bila terbaca dari log) |
+| Tambah akun | Menu **Akun**, tombol **+ Tambah akun** di kanan atas halaman itu (superadmin; tidak ada tombol di bilah menu atas). Isi nama sebelum `@`, password, dan kuota (bawaan `DEFAULT_QUOTA_MB`). Akun aktif dalam beberapa detik |
 | Reset password yang lupa | Buka akun, isi password baru di bagian **Ganti kata sandi**. Sampaikan password baru lewat jalur lain, minta pengguna menggantinya |
 | Lihat pemakaian per pengguna | Kolom pemakaian di daftar akun dan halaman rincian akun |
 | Lihat total penyimpanan | Menu **Ringkasan**: penyimpanan server (terpakai dan tersisa), total per domain, dan akun yang memakai 80% kuota atau lebih |

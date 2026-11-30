@@ -33,6 +33,7 @@ Tanda `[Proxmox]` berarti perintah dijalankan di shell host Proxmox (node `srv2`
 15. [Pemecahan masalah](#15-pemecahan-masalah)
 16. [Rollback](#16-rollback)
 17. [Panel admin akun email](#17-panel-admin-akun-email)
+18. [Memperbarui deploy yang sudah berjalan](#18-memperbarui-deploy-yang-sudah-berjalan)
 
 ---
 
@@ -558,7 +559,7 @@ sudo docker exec mailserver setup config dkim domain bengkayangkab.go.id keysize
 sudo docker restart mailserver
 ```
 
-Daftar rekaman lengkap dengan IP juga dicetak `setup.sh` di akhir. Verifikasi setelah DNS menyebar:
+Daftar rekaman lengkap dengan IP juga dicetak `setup.sh` di akhir, dan kapan saja dapat dicetak ulang dengan `sudo scripts/print-dns.sh` (hanya membaca). Tabel lengkap dengan sumber nilai, kolom Zone Editor cPanel, dan cara verifikasi ada di [DNS-PINDAH-RECORD.md](DNS-PINDAH-RECORD.md). Verifikasi setelah DNS menyebar:
 
 ```bash
 dig +short TXT mail._domainkey.bengkayangkab.go.id
@@ -822,3 +823,37 @@ Pemecahan masalah singkat:
 - Panel gagal menulis akun ("izin ditolak"): jalankan ulang `sudo scripts/setup.sh`, atau periksa `ls -ld config/dms data/admin` (pemilik atau ACL harus UID `ADMIN_UID`).
 - IP di log audit tampak `172.28.0.x`: header `X-Real-IP` dari Caddy tidak sampai. Periksa `TRUSTED_PROXY` dan Caddyfile.
 <!-- panel-admin:selesai -->
+
+---
+
+## 18. Memperbarui deploy yang sudah berjalan
+
+Untuk server yang sudah berjalan dan perlu mengambil perubahan terbaru repo (tema Roundcube, panel admin, skrip):
+
+```bash
+# [CT]
+cd /opt/mail
+git pull
+sudo docker compose config -q                  # periksa sintaks compose dan .env
+sudo docker compose up -d --build              # bangun ulang image admin, terapkan perubahan compose
+sudo scripts/check-usage-report.sh             # laporan pemakaian panel: ada, segar, lengkap
+sudo scripts/healthcheck.sh
+```
+
+**Kapan perlu `--force-recreate`.** Beberapa berkas dipasang ke kontainer sebagai berkas tunggal (bind mount satu berkas, mis. `config/caddy/Caddyfile`, `config/caddy/mta-sts.txt`, `config/roundcube/custom.inc.php`, `branding/favicon.ico`, `branding/watermark.html`, dan berkas di `config/dms/`). `git pull` mengganti berkas dengan berkas baru, sedangkan kontainer yang sedang berjalan masih memegang berkas lama. Bila setelah `git pull` perubahan tidak terlihat, buat ulang kontainer yang bersangkutan:
+
+```bash
+sudo docker compose up -d --force-recreate caddy        # Caddyfile atau mta-sts.txt berubah
+sudo docker compose up -d --force-recreate roundcube    # custom.inc.php, branding, favicon, watermark
+sudo docker compose up -d --force-recreate mailserver   # berkas config/dms (user-patches.sh, usage-report.sh, dovecot.cf, dst.)
+```
+
+Surel tidak hilang karena data ada di `data/`. Mailserver beberapa menit tidak melayani selama dibuat ulang.
+
+**Variabel `.env` baru.** `.env` lama tidak diubah otomatis. Bandingkan dengan `.env.example` (blok "Panel admin" di dalamnya) dan tambahkan yang belum ada. Yang relevan untuk panel: `ADMIN_BASIC_USER` dan `ADMIN_BASIC_HASH` (basic auth Caddy opsional, buat dengan `scripts/admin-basic-auth.sh`), `AUDIT_RETENTION_DAYS`, `ADMIN_SESSION_IDLE_MIN`, `ADMIN_SESSION_MAX_HOURS`, `ADMIN_ENROLL_TOKEN_HOURS`, dan `DEFAULT_QUOTA_MB`. Semuanya punya nilai bawaan, jadi tidak wajib diisi. Penjelasan ada di [bagian 17.2](#172-variabel-env). Setelah mengubah `.env`, jalankan `sudo docker compose up -d`.
+
+**Tema Roundcube.** Perubahan di `branding/custom.css` dan `branding/custom.js` terbaca dari mount folder, jadi cukup muat ulang browser dengan Ctrl+F5 (cache browser bisa menahan berkas lama). Bila `branding/favicon.ico` atau `watermark.html` yang diganti, buat ulang kontainer `roundcube` seperti di atas.
+
+**Pendaftaran 2FA admin.** Sejak versi ini, pendaftaran TOTP memakai token pendaftaran sekali pakai (berlaku `ADMIN_ENROLL_TOKEN_HOURS`, bawaan 24 jam), bukan lagi kunci yang muncul setelah password benar. Admin yang sudah punya 2FA tidak terpengaruh. Admin yang belum mendaftar atau perlu mengulang meminta token baru: `sudo docker compose exec admin python -m app.cli enroll-token NAMA`, atau superadmin lain lewat menu **Admin**. Detail: [MENGELOLA-AKUN.md](MENGELOLA-AKUN.md#admin-pertama-bootstrap).
+
+**Belum diuji.** Perintah di bagian ini ditulis dari konfigurasi repo dan belum dijalankan di server nyata.
