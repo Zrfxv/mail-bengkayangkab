@@ -24,6 +24,7 @@ class Config:
     bind: str = "0.0.0.0"
     port: int = 8080
     trusted_proxy: str = "172.28.0.0/24"
+    holdq_dir: str = "/holdq"      # req/ (panel menulis) dan out/ (laporan dari mailserver)
     mail_log: str = "/var/log/mail/mail.log"
     idle_timeout: int = 1200       # 20 menit diam
     absolute_timeout: int = 28800  # 8 jam sejak login
@@ -52,6 +53,7 @@ class Config:
         c.bind = env.get("ADMIN_BIND", c.bind)
         c.port = int(env.get("PORT", c.port))
         c.trusted_proxy = env.get("TRUSTED_PROXY", c.trusted_proxy)
+        c.holdq_dir = env.get("ADMIN_HOLDQ_DIR", c.holdq_dir)
         c.mail_log = env.get("ADMIN_MAIL_LOG", c.mail_log)
         c.idle_timeout = _num(env, "ADMIN_SESSION_IDLE_MIN", c.idle_timeout // 60, 1, 24 * 60) * 60
         c.absolute_timeout = _num(env, "ADMIN_SESSION_MAX_HOURS", c.absolute_timeout // 3600, 1, 72) * 3600

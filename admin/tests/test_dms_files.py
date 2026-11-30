@@ -1,4 +1,4 @@
-"""dms_store hanya boleh menyentuh tiga berkas tetap di ADMIN_DMS_DIR (dan berkas statusnya di data dir)."""
+"""dms_store hanya boleh menyentuh lima berkas tetap di ADMIN_DMS_DIR (dan berkas statusnya di data dir)."""
 import builtins
 import os
 import sys
@@ -11,12 +11,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from app.dms_store import DmsStore  # noqa: E402
 from test_core import DOM, TmpCase  # noqa: E402
 
-DMS_FILES = {"postfix-accounts.cf", "dovecot-quotas.cf", "postfix-virtual.cf"}
+DMS_FILES = {"postfix-accounts.cf", "dovecot-quotas.cf", "postfix-virtual.cf", "postfix-send-access.cf", "postfix-receive-access.cf"}
 DATA_FILES = {".dms.lock", "disabled.json"}
 
 
 class DmsFilesTest(TmpCase):
-    def test_only_three_fixed_files_are_touched(self):
+    def test_only_five_fixed_files_are_touched(self):
         # Berkas lain di folder DMS (kunci DKIM, konfigurasi) tidak boleh dibuka sama sekali
         os.makedirs(os.path.join(self.dms, "rspamd", "dkim"))
         decoys = [os.path.join(self.dms, "rspamd", "dkim", "rsa-2048-mail-%s.private.txt" % DOM),
@@ -78,6 +78,9 @@ class DmsFilesTest(TmpCase):
             s.list_aliases()
             s.delete_alias("info@" + DOM)
             s.add_alias("humas@" + DOM, [b])
+            s.set_send(b, "hold")
+            s.set_receive(b, "suspend")
+            s.restrictions()
             s.delete_account(b)
             s.delete_account(a)
 
@@ -104,7 +107,7 @@ class DmsFilesTest(TmpCase):
                 self.assertEqual(how, "os.open", (how, p))
             else:
                 self.fail("jalur di luar dms/data dir: %s %s" % (how, p))
-        # Ketiganya benar-benar dipakai, dan tidak ada yang lain di folder DMS
+        # Kelimanya benar-benar dipakai, dan tidak ada yang lain di folder DMS
         used = {os.path.basename(p) for how, p in touched if os.path.dirname(p) == dms and not os.path.basename(p).startswith(".tmp-")}
         self.assertEqual(used, DMS_FILES)
         self.assertFalse(any(p in decoys for _, p in touched))

@@ -21,6 +21,11 @@ def fmt_bytes(n):
         n /= 1024
 
 
+def fmt_quota(mb):
+    """Kuota dalam MB sebagai teks; 0 berarti tanpa batas."""
+    return "Tanpa batas" if not mb else fmt_bytes(mb * 1048576)
+
+
 def pct(used, quota_mb):
     if used is None or not quota_mb:
         return None
@@ -179,9 +184,9 @@ def _aurl(d, **over):
 
 def _storage(a):
     if a["pct_f"] is None:
-        return '<span class="muted">tidak diketahui</span> <span class="pct">/ %s</span>' % e(fmt_bytes(a["quota"] * 1048576))
+        return '<span class="muted">tidak diketahui</span> <span class="pct">/ %s</span>' % e(fmt_quota(a["quota"]))
     return '<div class="stor">%s<span class="pct">%s / %s / %s%%</span></div>' % (
-        bar(int(a["pct_f"])), e(fmt_bytes(a["used"])), e(fmt_bytes(a["quota"] * 1048576)), e(num(a["pct_f"])))
+        bar(int(a["pct_f"])), e(fmt_bytes(a["used"])), e(fmt_quota(a["quota"])), e(num(a["pct_f"])))
 
 
 def accounts_page(ctx, d):
@@ -193,9 +198,9 @@ def accounts_page(ctx, d):
                     "near": '<span class="tag warn">Kuota hampir penuh</span>'}.get(st, '<span class="muted">Tidak ada</span>')
         status = '<span class="tag off">nonaktif</span>' if a["disabled"] else '<span class="tag on">aktif</span>'
         aliases = ", ".join(e(x) for x in a["aliases"]) or "-"
-        detail = ('<details class="detail"><summary>%s</summary><dl><dt>Kuota</dt><dd>%s MB</dd><dt>Status</dt><dd>%s</dd>'
+        detail = ('<details class="detail"><summary>%s</summary><dl><dt>Kuota</dt><dd>%s</dd><dt>Status</dt><dd>%s</dd>'
                   '<dt>Login terakhir</dt><dd>%s</dd><dt>Alias menuju akun ini</dt><dd>%s</dd></dl></details>') % (
-            e(a["email"]), e(a["quota"]), status, e(a["last"] or "-"), aliases)
+            e(a["email"]), e(fmt_quota(a["quota"])), status, e(a["last"] or "-"), aliases)
         chk = ('<td class="sel"><input type="checkbox" name="emails" value="%s" aria-label="Pilih %s" data-row-check></td>' % (e(a["email"]), e(a["email"]))) if sup else ""
         rows.append('<tr>%s<td data-label="Akun @ Domain">%s</td><td data-label="Pembatasan / Status">%s %s</td>'
                     '<td data-label="Penyimpanan">%s</td><td data-label="Login terakhir">%s</td>'
@@ -266,8 +271,8 @@ def account_page(ctx, a):
     em = e(a["email"])
     f = lambda action, inner, extra="": ('<form method="post" action="%s" class="card" %s>%s<input type="hidden" name="email" value="%s">%s</form>'
                                         % (action, extra, csrf_field(ctx), em, inner))
-    info = ('<div class="card"><h2>%s</h2><p>Status: %s</p><p>Terpakai %s dari %s MB</p>%s<p class="muted">Login terakhir: %s</p></div>' % (
-        em, "nonaktif" if a["disabled"] else "aktif", e(fmt_bytes(a["used"])), e(a["quota"]), bar(a["pct"]), e(a["last"] or "-")))
+    info = ('<div class="card"><h2>%s</h2><p>Status: %s</p><p>Terpakai %s dari %s</p>%s<p class="muted">Login terakhir: %s</p></div>' % (
+        em, "nonaktif" if a["disabled"] else "aktif", e(fmt_bytes(a["used"])), e(fmt_quota(a["quota"])), bar(a["pct"]), e(a["last"] or "-")))
     out = info + f("/account/password", "<h2>Atur ulang kata sandi</h2>" + _pw_fields() + '<button class="btn" type="submit">Simpan kata sandi</button>')
     if ctx["role"] == "superadmin":
         out += f("/account/quota", '<h2>Ubah kuota</h2><label>Kuota (MB)<input name="quota_mb" type="number" min="10" max="102400" value="%s" required></label>'
@@ -350,3 +355,32 @@ def mypassword_page(ctx):
 
 def error_page(ctx, code, text):
     return page("Galat %d" % code, '<div class="card narrow"><p>%s</p><p><a href="/">Kembali</a></p></div>' % e(text), ctx)
+
+
+def holdqueue_page(ctx, state, age, rows, by_sender, results):
+    """Daftar surel tertahan (hold) dan tombol lepas/hapus. Permintaan dijalankan mailserver, bukan panel."""
+    if state == "missing":
+        note = ('<p class="warn">Laporan antrean tahan belum ada. Pastikan mailserver berjalan dan folder data/holdq sudah dibuat '
+                '(scripts/fix-permissions.sh). Lihat docs/ANTREAN-TAHAN.md.</p>')
+    elif state == "stale":
+        note = '<p class="warn">Laporan terakhir diperbarui %d menit lalu, pemroses di mailserver mungkin berhenti.</p>' % (age // 60)
+    else:
+        note = '<p class="muted">Laporan diperbarui %d detik lalu.</p>' % age
+    f = lambda action, field, val, label, cls="btn small": (
+        '<form method="post" action="/holdqueue/action" class="inline">%s<input type="hidden" name="action" value="%s">'
+        '<input type="hidden" name="%s" value="%s"><button class="%s" type="submit">%s</button></form>' % (
+            csrf_field(ctx), action, field, e(val), cls, label))
+    senders = "".join('<tr><td>%s</td><td>%d</td><td>%s %s</td></tr>' % (
+        e(s), n, f("release-sender", "sender", s, "Lepas semua"), f("delete-sender", "sender", s, "Hapus semua", "btn small danger"))
+        for s, n in sorted(by_sender.items(), key=lambda x: -x[1]))
+    items = "".join('<tr><td><code>%s</code></td><td>%s</td><td>%s</td><td>%s %s</td></tr>' % (
+        e(q), e(sender), e(fmt_bytes(size)), f("release", "qid", q, "Lepas"), f("delete", "qid", q, "Hapus", "btn small danger"))
+        for q, size, sender in rows)
+    res = "".join("<tr><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+        e(time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))), e(st), e(msg)) for t, _id, st, msg in results)
+    body = (note + '<form method="post" action="/holdqueue/action" class="inline">%s<input type="hidden" name="action" value="refresh">'
+            '<button class="btn small ghost" type="submit">Perbarui laporan</button></form>' % csrf_field(ctx)
+            + '<h2>Per pengirim</h2><table><tr><th>Pengirim</th><th>Jumlah</th><th>Aksi</th></tr>%s</table>' % (senders or '<tr><td colspan="3">Kosong</td></tr>')
+            + '<h2>Surel tertahan</h2><table><tr><th>ID</th><th>Pengirim</th><th>Ukuran</th><th>Aksi</th></tr>%s</table>' % (items or '<tr><td colspan="4">Kosong</td></tr>')
+            + '<h2>Hasil permintaan terakhir</h2><table><tr><th>Waktu</th><th>Status</th><th>Pesan</th></tr>%s</table>' % (res or '<tr><td colspan="3">Belum ada</td></tr>'))
+    return page("Antrean tahan", body, ctx, "")

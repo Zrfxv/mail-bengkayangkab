@@ -27,4 +27,42 @@ if [[ -f "$REPORT_SRC" ]]; then
     echo "user-patches: gagal memasang laporan pemakaian, panel menampilkan peringatan" >&2
   fi
 fi
+
+# Pembatasan kirim/terima per akun (panel admin menulis dua tabel access Postfix di config/dms).
+# DMS hanya memasang check_*_access ke main.cf bila berkasnya SUDAH ada saat start, jadi berkas dibuat di sini
+# dan pemeriksaannya dipasang idempoten (grep menjaga agar tidak ganda bila DMS sudah memasangnya).
+# check_sasl_access mencocokkan nama login SASL, sehingga penangguhan kirim berlaku untuk akun itu di 587/465
+# walau pengirim memakai alias. check_sender_access mencocokkan alamat pengirim amplop.
+# Perubahan tabel dibaca ulang Postfix saat proses smtpd daur ulang. Loop di bawah memanggil `postfix reload`
+# saat berkasnya berubah agar berlaku dalam hitungan detik.
+SEND_ACC=/tmp/docker-mailserver/postfix-send-access.cf
+RECV_ACC=/tmp/docker-mailserver/postfix-receive-access.cf
+for f in "$SEND_ACC" "$RECV_ACC"; do
+  [[ -e "$f" ]] || { : >"$f" && chmod 0644 "$f"; } || echo "user-patches: gagal membuat $f" >&2
+done
+if [[ -f "$SEND_ACC" && -f "$RECV_ACC" && -f /etc/postfix/main.cf ]]; then
+  for chk in check_sasl_access check_sender_access; do
+    grep -q "$chk texthash:$SEND_ACC" /etc/postfix/main.cf \
+      || sed -i -E "s|^(dms_smtpd_sender_restrictions =)|\1 $chk texthash:$SEND_ACC,|" /etc/postfix/main.cf
+  done
+  grep -q "check_recipient_access texthash:$RECV_ACC" /etc/postfix/main.cf \
+    || sed -i -E "s|^(smtpd_recipient_restrictions =)|\1 check_recipient_access texthash:$RECV_ACC,|" /etc/postfix/main.cf
+  echo "user-patches: pembatasan kirim/terima per akun dipasang"
+else
+  echo "user-patches: pembatasan kirim/terima tidak dipasang (berkas atau main.cf tidak ada)" >&2
+fi
+
+# Antrean tahan (hold): panel menaruh permintaan di /var/holdq/req (host: data/holdq), loop ini menjalankannya
+# dengan daftar aksi tetap (lihat holdq-worker.sh) dan menulis laporan ke /var/holdq/out untuk dibaca panel.
+HOLD_SRC=/tmp/docker-mailserver/holdq-worker.sh
+HOLD_DST=/usr/local/bin/holdq-worker
+if [[ -f "$HOLD_SRC" ]]; then
+  if install -m 0755 -o root -g root "$HOLD_SRC" "$HOLD_DST" && mkdir -p /var/holdq/req /var/holdq/out; then
+    setsid bash -c 'last=""; while sleep 5; do /usr/local/bin/holdq-worker || echo "holdq-worker gagal $(date)" >&2; cur="$(stat -c %Y:%s '"$SEND_ACC $RECV_ACC"' 2>/dev/null)"; if [[ "$cur" != "$last" ]]; then [[ -n "$last" ]] && postfix reload >/dev/null 2>&1; last="$cur"; fi; done' \
+      </dev/null >/dev/null 2>&1 &
+    echo "user-patches: pemroses antrean tahan berjalan tiap 5 detik"
+  else
+    echo "user-patches: gagal memasang pemroses antrean tahan" >&2
+  fi
+fi
 exit 0
