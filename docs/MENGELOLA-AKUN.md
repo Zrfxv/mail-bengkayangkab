@@ -68,6 +68,12 @@ sudo docker exec -it mailserver setup email del nama@bengkayangkab.go.id
 
 Perintah ini dapat menanyakan apakah data kotak surel ikut dihapus. Data yang sudah terhapus tidak dapat dipulihkan kecuali dari backup (`scripts/backup.sh`). Cek opsinya lebih dulu dengan `docker exec mailserver setup help`. Bila hanya ingin menonaktifkan sementara, ganti password dengan nilai acak panjang lewat `setup email update`.
 
+**Hapus lewat panel (1.1.0).** Dialog hapus punya kotak centang "Arsipkan isi kotak surel sebelum dihapus" (bawaan tidak dicentang). Panel menghapus akun, lalu pekerja di mailserver membuat arsip bila diminta (`data/archive`) dan menghapus data surelnya setelah `MAILBOX_PURGE_GRACE_DAYS` hari (bawaan 30). Selama masa tenggang pembersihan dapat dibatalkan di menu **Arsip & pembersihan**, dan membuat ulang akun dengan alamat yang sama memasang kembali kotak surel lamanya. `MAILBOX_PURGE_ENABLED=0` mengembalikan perilaku 1.0 (data dibiarkan di disk). Perintah `setup email del` di atas tidak melalui alur ini. Rincian: [PENSIUN-DAN-ARSIP.md](PENSIUN-DAN-ARSIP.md#9-menghapus-akun-arsip-masa-tenggang-pembersihan).
+
+### Data pegawai, pensiun, dan akun tidak aktif (1.1.0)
+
+Di panel, kartu "Data pegawai" pada halaman Kelola akun (dan bagian opsional saat menambah akun) menyimpan nama, NIP, tanggal lahir, jenis (PNS, PPPK, Non-ASN), kategori jabatan, BUP manual, dan akhir kontrak. Daftar akun mendapat lencana status (Pensiun tanggal, Sudah pensiun, Kontrak berakhir, Data belum diisi, Tidak aktif), pencarian berdasarkan nama pegawai (dan NIP untuk superadmin), filter tab, dan urutan menurut tanggal pensiun. Halaman **Pensiun** merangkum semuanya dan menyediakan impor CSV. Helpdesk tidak melihat NIP dan tanggal lahir utuh. Akun pensiun hanya ditandai, tidak ditangguhkan otomatis. Rincian, sumber BUP, dan hal yang belum terverifikasi: [PENSIUN-DAN-ARSIP.md](PENSIUN-DAN-ARSIP.md).
+
 ## 4. Melihat akun dan kuota
 
 ```bash

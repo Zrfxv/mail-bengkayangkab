@@ -187,6 +187,10 @@ Cara yang didukung:
 
 Mengubah skrip agar memakai master user Dovecot hanya bisa bila server cPanel lama memang mengaktifkannya. Itu belum diperiksa dan bukan bagian skrip saat ini.
 
+## Tip 1.1.0: akun pensiun dan data pegawai
+
+Jangan migrasikan akun pegawai yang sudah pensiun atau tidak aktif bila surelnya tidak diperlukan. Untuk yang masih perlu disimpan, migrasikan dahulu, lalu hapus akunnya dengan opsi arsip setelah pengalihan, sehingga ada arsip di `data/archive` ([PENSIUN-DAN-ARSIP.md](PENSIUN-DAN-ARSIP.md#9-menghapus-akun-arsip-masa-tenggang-pembersihan)). Data pegawai (nama, NIP, tanggal lahir, jenis, kategori jabatan) dapat diisi selama masa migrasi lewat impor CSV, tanpa menunggu pengalihan: [PENSIUN-DAN-ARSIP.md, impor CSV](PENSIUN-DAN-ARSIP.md#6-impor-csv).
+
 ## 9. Sinkronisasi akhir sebelum pengalihan
 
 Urutan lengkap ada di [MIGRASI-CUTOVER.md](MIGRASI-CUTOVER.md). Intinya:

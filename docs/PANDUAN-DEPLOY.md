@@ -847,7 +847,7 @@ sudo scripts/check-usage-report.sh             # laporan pemakaian panel: ada, s
 sudo scripts/healthcheck.sh
 ```
 
-Urutan ini juga dipakai untuk pembaruan ke versi 1.0.0 (lihat [catatan migrasi 1.0.0](#migrasi-ke-100)). Perubahan di server produksi dilakukan di `/opt/mail`.
+Urutan ini juga dipakai untuk pembaruan ke versi 1.0.0 (lihat [catatan migrasi 1.0.0](#migrasi-ke-100)) dan 1.1.0 (lihat [catatan migrasi 1.1.0](#migrasi-ke-110)). Perubahan di server produksi dilakukan di `/opt/mail`.
 
 **Kapan perlu `--force-recreate`.** Beberapa berkas dipasang ke kontainer sebagai berkas tunggal (bind mount satu berkas, mis. `config/caddy/Caddyfile`, `config/caddy/mta-sts.txt`, `config/roundcube/custom.inc.php`, `branding/favicon.ico`, `branding/watermark.html`, dan berkas di `config/dms/`). `git pull` mengganti berkas dengan berkas baru, sedangkan kontainer yang sedang berjalan masih memegang berkas lama. Bila setelah `git pull` perubahan tidak terlihat, buat ulang kontainer yang bersangkutan:
 
@@ -886,3 +886,44 @@ Dari versi sebelum 1.0.0 (baca juga [CHANGELOG.md](../CHANGELOG.md)):
 5. Backup terjadwal tetap perlu timer atau cron di host ([bagian 13](#13-backup-terjadwal)). Stack hanya memperingatkan bila backup basi, dan tidak membuat backup sendiri.
 
 **Belum diuji.** Perintah di bagian ini ditulis dari konfigurasi repo dan belum dijalankan di server nyata.
+
+### Migrasi ke 1.1.0
+
+Dari 1.0.0 ke 1.1.0 (baca juga [CHANGELOG.md](../CHANGELOG.md) dan [PENSIUN-DAN-ARSIP.md](PENSIUN-DAN-ARSIP.md)). Di server produksi (`/opt/mail`):
+
+```bash
+# [CT]
+cd /opt/mail
+sudo git pull origin main
+sudo scripts/fix-permissions.sh                          # membuat data/mailops, data/archive, data/pensiun dengan izin yang benar
+sudo docker compose config -q
+sudo docker compose up -d --build admin                  # bangun ulang panel (kode baru, bup-kategori.json)
+sudo docker compose up -d --force-recreate mailserver    # WAJIB, lihat di bawah
+sudo docker compose ps
+sudo docker compose logs --tail=80 mailserver admin      # cari "pekerja arsip dan pembersihan" dan "login terakhir dikumpulkan"
+sudo scripts/healthcheck.sh
+```
+
+1. **Mengapa `--force-recreate mailserver` wajib.** `user-patches.sh` berubah (memasang tiga pekerja baru), tiga skrip baru dipasang sebagai berkas tunggal (`lastlogin-report.sh`, `mailops-worker.sh`, `pensiun-digest.sh`), ada mount baru (`./data/mailops`, `./data/archive`, `./data/pensiun`), dan ada variabel lingkungan baru. Semuanya hanya berlaku saat kontainer dibuat. **Sampai mailserver dibuat ulang**: pembersihan dan arsip tidak berjalan (permintaan hapus menumpuk di `data/mailops/req` dan halaman Arsip & pembersihan menampilkan "laporan belum ada"), login terakhir tidak dikumpulkan (kolom tetap "-" dan filter Tidak aktif "tidak diketahui") dan ringkasan bulanan tidak dikirim. Panel tetap berjalan, dan data surel tidak dihapus (aman). Mailserver beberapa menit tidak melayani selama dibuat ulang. Surel aman karena data ada di `data/`.
+2. **Variabel `.env` baru**, semuanya opsional dan ada di `.env.example`. `.env` lama tidak diubah otomatis:
+
+   | Variabel | Bawaan | Arti |
+   |---|---|---|
+   | `PENSIUN_WARN_MONTHS` | `3` | Jendela "pensiun segera" (bulan) |
+   | `PENSIUN_CONTRACT_WARN_DAYS` | `60` | Jendela "kontrak segera" (hari) |
+   | `PENSIUN_CONVENTION` | `akhir_bulan` | `akhir_bulan` atau `tanggal_lahir` |
+   | `PENSIUN_DIGEST_ENABLED` | `1` | `0` mematikan surel ringkasan bulanan |
+   | `PENSIUN_DIGEST_DAY` | `1` | Tanggal kirim ringkasan (1 sampai 28) |
+   | `INACTIVE_DAYS` | `180` | Batas akun Tidak aktif (hari) |
+   | `LASTLOGIN_COLLECT` | `1` | `0` mematikan pengumpul login terakhir |
+   | `MAILBOX_PURGE_ENABLED` | `1` | `0` mengembalikan perilaku 1.0 |
+   | `MAILBOX_PURGE_GRACE_DAYS` | `30` | Jeda sebelum data surel akun terhapus dibersihkan (hari) |
+   | `ARCHIVE_ENCRYPTION` | `auto` | `auto` atau `off` |
+
+3. **Perubahan perilaku hapus akun.** Menghapus akun lewat panel kini menjadwalkan penghapusan data kotak surelnya setelah `MAILBOX_PURGE_GRACE_DAYS` hari (bawaan 30). Di 1.0.0 data dibiarkan di disk. Untuk kembali ke perilaku 1.0 isi `MAILBOX_PURGE_ENABLED=0` di `.env` lalu `sudo docker compose up -d`. Dalam mode itu hanya arsip yang masih bisa diminta, dan data surel tetap dibersihkan manual.
+4. **Akun yang dihapus di 1.0.0** meninggalkan data yatim di `data/mail-data/<domain>/<lokal>`. Data itu **tidak dibersihkan otomatis** (tidak pernah ada permintaan hapus untuk akun tersebut). Periksa dan bersihkan manual bila perlu.
+5. Data pegawai kosong sampai diisi (panel atau impor CSV, [PENSIUN-DAN-ARSIP.md](PENSIUN-DAN-ARSIP.md#6-impor-csv)). Filter Tidak aktif baru bermakna penuh setelah data login terkumpul `INACTIVE_DAYS` hari, kecuali log lama masih ada.
+6. Pantau `data/archive` ([PEMELIHARAAN, bagian 5a](PEMELIHARAAN-JANGKA-PANJANG.md#5a-pertumbuhan-data-arsip)).
+7. Uji di server: hapus satu akun percobaan dengan arsip dicentang, periksa halaman **Arsip & pembersihan**, batalkan, dan periksa `data/archive`. Untuk menguji penghapusan sungguhan, set `MAILBOX_PURGE_GRACE_DAYS=0` sementara dan hapus akun percobaan saja.
+
+**Belum diuji.** Seluruh langkah ini ditulis dari konfigurasi dan kode repo. Belum pernah dijalankan dengan Docker, DMS, Dovecot 2.4, `age`, atau `gpg` sungguhan.

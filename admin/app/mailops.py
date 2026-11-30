@@ -59,14 +59,14 @@ class MailOps:
         try:
             pending = sum(1 for n in os.listdir(self.req_dir) if n.endswith(".req"))
         except OSError:
-            raise MailOpsError("Folder permintaan pembersihan tidak bisa diakses. Lihat docs/ARSIP-PEMBERSIHAN.md.")
+            raise MailOpsError("Folder permintaan pembersihan tidak bisa diakses. Lihat docs/PENSIUN-DAN-ARSIP.md.")
         if pending >= MAX_PENDING:
             raise MailOpsError("Terlalu banyak permintaan menunggu. Pastikan mailserver berjalan.")
         rid = secrets.token_hex(16)
         try:
             atomic_write(os.path.join(self.req_dir, rid + ".req"), line + "\n", 0o644)
         except OSError:
-            raise MailOpsError("Permintaan tidak bisa ditulis. Lihat docs/ARSIP-PEMBERSIHAN.md.")
+            raise MailOpsError("Permintaan tidak bisa ditulis. Lihat docs/PENSIUN-DAN-ARSIP.md.")
         return rid
 
     def _email(self, email):

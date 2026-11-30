@@ -2,6 +2,38 @@
 
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/) dan penomoran versi mengikuti [Semantic Versioning](https://semver.org/lang/id/).
 
+## [1.1.0] - 2026-12-01
+
+Data pegawai dan pensiun, filter akun Tidak aktif, arsip opsional, dan pembersihan nyata kotak surel akun yang dihapus. Dokumentasi lengkap, sumber BUP, dan hal yang belum terverifikasi: [docs/PENSIUN-DAN-ARSIP.md](docs/PENSIUN-DAN-ARSIP.md). Petunjuk pembaruan dari 1.0.0: [migrasi ke 1.1.0](docs/PANDUAN-DEPLOY.md#migrasi-ke-110).
+
+### Ditambahkan
+
+- Data pegawai per akun di panel (nama, NIP, tanggal lahir, jenis PNS/PPPK/Non-ASN, kategori jabatan, BUP manual, akhir kontrak) di `data/admin/employees.json` (0600). NIP dan tanggal lahir disamarkan untuk helpdesk dan tidak masuk audit, log, atau mailserver.
+- Status pensiun berdasarkan BUP sesuai jabatan, kontrak segera atau berakhir, dan data belum diisi. Hanya penanda, akun tidak ditangguhkan. Daftar kategori bawaan `admin/app/bup-kategori.json` dengan sumber (UU 20/2023, PP 11/2017, PP 17/2020, UU 14/2005), dapat diganti lewat `data/admin/bup-kategori.json`. Yang belum terverifikasi ditandai (hakim, jaksa, guru, profesor 70, konvensi TMT tanggal 1 bulan berikutnya, pegawai lahir tanggal 1, kasus peralihan Pasal 355).
+- Halaman **Pensiun**, lencana dan filter di daftar akun, pencarian nama pegawai dan NIP (superadmin), urutan menurut tanggal pensiun.
+- Impor CSV data pegawai dengan pratinjau dan penerapan (panel `/pensiun/import`, atau `python -m app.cli import-employees`), contoh [docs/contoh-data-pegawai.csv](docs/contoh-data-pegawai.csv).
+- Ringkasan pensiun bulanan ke `ADMIN_EMAIL` (`config/dms/pensiun-digest.sh`), paling banyak satu per bulan.
+- Filter akun **Tidak aktif** berdasarkan login terakhir dan `INACTIVE_DAYS`.
+- Arsip opsional kotak surel saat menghapus akun (`data/archive`, dienkripsi `age` atau `gpg` bila penerima backup diisi), halaman **Arsip & pembersihan**, dan `scripts/archive-seal.sh` untuk mengenkripsi arsip polos.
+- Pekerja `config/dms/mailops-worker.sh` (arsip dan pembersihan) dan `config/dms/lastlogin-report.sh` (login terakhir) di mailserver.
+- Variabel `.env` baru, semuanya opsional: `PENSIUN_WARN_MONTHS=3`, `PENSIUN_CONTRACT_WARN_DAYS=60`, `PENSIUN_CONVENTION=akhir_bulan`, `PENSIUN_DIGEST_ENABLED=1`, `PENSIUN_DIGEST_DAY=1`, `INACTIVE_DAYS=180`, `LASTLOGIN_COLLECT=1`, `MAILBOX_PURGE_ENABLED=1`, `MAILBOX_PURGE_GRACE_DAYS=30`, `ARCHIVE_ENCRYPTION=auto`.
+- [docs/PENSIUN-DAN-ARSIP.md](docs/PENSIUN-DAN-ARSIP.md).
+
+### Diubah
+
+- **Perilaku hapus akun.** Menghapus akun lewat panel kini menjadwalkan penghapusan data kotak surelnya setelah `MAILBOX_PURGE_GRACE_DAYS` hari (bawaan 30), dapat dibatalkan, dan membuat ulang akun memasang kembali kotak surelnya selama belum dibersihkan. `MAILBOX_PURGE_ENABLED=0` mengembalikan perilaku 1.0. Akun yang dihapus di 1.0.0 meninggalkan data yatim yang tidak dibersihkan otomatis.
+- Mount baru: mailserver `./data/mailops`, `./data/archive`, `./data/pensiun` (ro). Admin `./data/mailops/req`, `./data/mailops/out` (ro), `./data/pensiun`. `scripts/fix-permissions.sh` dan `scripts/setup.sh` membuat folder itu. Mailserver wajib dibuat ulang: `docker compose up -d --force-recreate mailserver`. Tanpa itu pembersihan, pengumpul login terakhir, dan ringkasan bulanan tidak berjalan.
+- Variabel lingkungan mailserver `ADMIN_HOSTNAME` ditambahkan (tautan di ringkasan bulanan).
+
+### Diperbaiki
+
+- Kolom Login terakhir selalu "-": Dovecot 2.4 menulis `Logged in:` (bukan `Login:`) dan `mail.log` tidak terbaca panel. Pengumpul di mailserver kini merangkum login ke `data/usage/last-login.tsv` secara bertahap dan tahan logrotate.
+
+### Catatan
+
+- Semua diuji dengan tes unit, tes skrip dengan direktori dan perintah palsu, dan render Chromium headless. **Belum pernah dijalankan dengan Docker, DMS, Dovecot 2.4, `age`, atau `gpg` sungguhan.**
+- BUP bawaan hanya untuk kategori yang terverifikasi dari teks peraturan. Tanggal pensiun di panel adalah pengingat, bukan penetapan resmi.
+
 ## [1.0.0] - 2026-11-30
 
 Versi stabil pertama. Tidak ada pembaruan aplikasi yang direncanakan dalam waktu dekat, jadi rilis ini difokuskan pada keandalan, keamanan, dan dokumentasi. Petunjuk pembaruan dari versi sebelumnya: [migrasi ke 1.0.0](docs/PANDUAN-DEPLOY.md#migrasi-ke-100).

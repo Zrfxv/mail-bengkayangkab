@@ -807,7 +807,7 @@ def mailops_page(ctx, d):
     state = d["state"]
     if state == "missing":
         note = ('<div class="flash err" role="alert">Laporan arsip dan pembersihan belum ada. Pastikan mailserver berjalan dan folder data/mailops sudah dibuat '
-                '(scripts/fix-permissions.sh). Tanpa laporan, daftar di bawah kosong. Lihat docs/ARSIP-PEMBERSIHAN.md.</div>')
+                '(scripts/fix-permissions.sh). Tanpa laporan, daftar di bawah kosong. Lihat docs/PENSIUN-DAN-ARSIP.md.</div>')
     elif state == "stale":
         note = '<div class="flash err" role="alert">Laporan terakhir diperbarui %d menit lalu, pekerja di mailserver mungkin berhenti.</div>' % (d["age"] // 60)
     else:

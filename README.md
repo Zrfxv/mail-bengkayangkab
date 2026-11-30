@@ -22,6 +22,10 @@ Internet --25/465/587/993-----------------------------------> [mailserver] <--+
 
 ClamAV mati di host 2 GB dan otomatis hidup di host 4 GB atau lebih (`scripts/setup.sh`, atau `ENABLE_CLAMAV` di `.env`). Alasan pemilihan stack ini ada di [docs/KELAYAKAN-2GB.md](docs/KELAYAKAN-2GB.md).
 
+## Versi 1.1
+
+Versi 1.1.0 menambah data pegawai dan status pensiun (BUP sesuai jabatan, hanya penanda), filter akun Tidak aktif dengan login terakhir yang diperbaiki, impor CSV, arsip opsional dan pembersihan nyata kotak surel akun yang dihapus, serta ringkasan bulanan. Rincian, sumber BUP, dan bagian yang belum terverifikasi: [docs/PENSIUN-DAN-ARSIP.md](docs/PENSIUN-DAN-ARSIP.md). Petunjuk pembaruan dari 1.0.0: [migrasi ke 1.1.0](docs/PANDUAN-DEPLOY.md#migrasi-ke-110). **Menghapus akun kini menjadwalkan penghapusan data surelnya setelah 30 hari** (`MAILBOX_PURGE_ENABLED=0` mengembalikan perilaku 1.0).
+
 ## Versi stabil 1.0
 
 Rilis 1.0.0 adalah versi stabil: seluruh fungsi setara pengelolaan email cPanel dan tidak ada pembaruan aplikasi yang direncanakan dalam waktu dekat. Yang berubah dibanding versi sebelumnya ada di [CHANGELOG.md](CHANGELOG.md), hasil audit keamanan dan keandalan di [docs/AUDIT-1.0.md](docs/AUDIT-1.0.md), dan cara merawatnya jangka panjang di [docs/PEMELIHARAAN-JANGKA-PANJANG.md](docs/PEMELIHARAAN-JANGKA-PANJANG.md).
@@ -34,6 +38,9 @@ Rilis 1.0.0 adalah versi stabil: seluruh fungsi setara pengelolaan email cPanel 
 - Kelola admin panel: peran superadmin dan helpdesk, 2FA TOTP dengan QR, perangkat tepercaya, ubah peran, reset password (tampil sekali), reset 2FA, cabut perangkat, nonaktifkan, dan hapus dengan konfirmasi nama. Pengaman: tidak dapat menghapus, menurunkan, atau menonaktifkan diri sendiri, dan superadmin aktif terakhir dilindungi.
 - HTTPS otomatis (Let's Encrypt) dan sinkron sertifikat ke mailserver otomatis tiap 10 menit, tanpa cron.
 - Peringatan otomatis ke `ADMIN_EMAIL` tiap 15 menit: disk hampir penuh, sertifikat hampir habis, dan backup basi.
+- Data pegawai di panel (nama, NIP, tanggal lahir, jenis, kategori jabatan): status pensiun berdasarkan BUP sesuai jabatan, kontrak berakhir, impor CSV, halaman **Pensiun**, dan ringkasan bulanan ke `ADMIN_EMAIL` (1.1). Akun pensiun hanya ditandai, tidak ditangguhkan.
+- Filter akun **Tidak aktif** dengan login terakhir dari `mail.log` (1.1).
+- Hapus akun dengan arsip opsional (`data/archive`) dan pembersihan data surel setelah masa tenggang, dapat dibatalkan (1.1).
 - Backup terenkripsi dengan kunci publik (age atau gpg), restore, dan migrasi bertahap dari cPanel dengan imapsync.
 
 ### Checklist operasional
@@ -109,6 +116,7 @@ Server baru dapat disiapkan dan diuji lebih dulu sementara cPanel tetap melayani
 | `scripts/admin-basic-auth.sh` | Buat hash basic auth opsional untuk panel |
 | `scripts/backup.sh`, `scripts/restore.sh` | Backup terenkripsi (age atau gpg) dan pemulihan |
 | `scripts/healthcheck.sh` | Cek kesehatan stack (termasuk panel admin) |
+| `scripts/archive-seal.sh` | Enkripsi arsip kotak surel yang masih polos di `data/archive` (1.1) |
 
 ## Dokumen
 
@@ -126,6 +134,7 @@ Server baru dapat disiapkan dan diuji lebih dulu sementara cPanel tetap melayani
 - [Memindahkan rekaman DNS ke server baru: tabel nilai, sumber, kolom cPanel, verifikasi (`scripts/print-dns.sh`)](docs/DNS-PINDAH-RECORD.md)
 - [Daftar uji setelah cutover: Gmail, open relay (swaks), pembatasan akun, penangguhan otomatis, banner Roundcube](docs/UJI-SETELAH-CUTOVER.md)
 - [Penangguhan dan pembatasan akun yang mengirim spam](docs/AKUN-SPAM.md)
+- [Pensiun, akun tidak aktif, arsip, dan pembersihan kotak surel (1.1)](docs/PENSIUN-DAN-ARSIP.md)
 - [Antrean tahan: memeriksa surel keluar yang ditahan](docs/ANTREAN-TAHAN.md)
 - [Mailcow dibandingkan dengan stack ini](docs/MAILCOW-VS-STACK-INI.md)
 - [Memperbarui deploy yang sudah berjalan](docs/PANDUAN-DEPLOY.md#18-memperbarui-deploy-yang-sudah-berjalan)

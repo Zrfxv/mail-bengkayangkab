@@ -952,7 +952,7 @@ class App:
             text = head + " Isi kotak surel akan diarsipkan. Pembersihan otomatis dimatikan (MAILBOX_PURGE_ENABLED=0), data surel di disk tetap perlu dibersihkan manual."
         if failed:
             sess.flash.append(("err", "Peringatan: permintaan arsip/pembersihan gagal dikirim untuk %s. Akun tetap terhapus dan data surelnya masih di disk. "
-                               "Periksa folder mailops dan mailserver, lalu bersihkan manual (docs/ARSIP-PEMBERSIHAN.md)." % ", ".join(failed[:5]), None))
+                               "Periksa folder mailops dan mailserver, lalu bersihkan manual (docs/PENSIUN-DAN-ARSIP.md)." % ", ".join(failed[:5]), None))
         if emp_fail:
             sess.flash.append(("err", "Peringatan: data pegawai tidak bisa dihapus karena employees.json bermasalah.", None))
         return "ok", text
