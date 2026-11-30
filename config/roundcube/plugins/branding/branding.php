@@ -60,7 +60,6 @@ class branding extends rcube_plugin
     /**
      * Status pembatasan akun yang sedang masuk dari berkas tsv yang ditulis mailserver (mount ro).
      * Parsing ketat; berkas hilang, basi, rusak, atau akun tidak terdaftar menghasilkan null (diam).
-     * Baris: email, kirim (allow|hold|suspend), terima (allow|suspend), otomatis (0|1).
      *
      * @return array|null ['send' => ..., 'receive' => ...]
      */
