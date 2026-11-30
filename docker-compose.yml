@@ -88,6 +88,8 @@ services:
       AUTO_SUSPEND_MAX_RCPT_PER_MSG: ${AUTO_SUSPEND_MAX_RCPT_PER_MSG:-0}
       AUTO_SUSPEND_ACTION: ${AUTO_SUSPEND_ACTION:-hold}
       AUTO_SUSPEND_EXEMPT: ${AUTO_SUSPEND_EXEMPT:-}
+      # Pengumpul login terakhir untuk filter Tidak aktif di panel (config/dms/lastlogin-report.sh); 0 mematikan
+      LASTLOGIN_COLLECT: ${LASTLOGIN_COLLECT:-1}
       # Peringatan otomatis ke ADMIN_EMAIL (config/dms/stack-alerts.sh); 0 pada ALERTS_ENABLED mematikan semuanya
       ALERTS_ENABLED: ${ALERTS_ENABLED:-1}
       ALERT_DISK_PERCENT: ${ALERT_DISK_PERCENT:-85}
@@ -216,6 +218,7 @@ services:
       - ./config/dms/user-patches.sh:/dms/user-patches.sh:ro
       - ./config/dms/quota-warning.sh:/dms/quota-warning.sh:ro
       - ./config/dms/usage-report.sh:/dms/usage-report.sh:ro
+      - ./config/dms/lastlogin-report.sh:/dms/lastlogin-report.sh:ro
       - ./config/dms/holdq-worker.sh:/dms/holdq-worker.sh:ro
       - ./config/dms/autosuspend.sh:/dms/autosuspend.sh:ro
       - ./config/dms/account-status.sh:/dms/account-status.sh:ro
@@ -241,6 +244,8 @@ services:
       ADMIN_DMS_DIR: /dms
       ADMIN_MAIL_DIR: /var/mail
       ADMIN_USAGE_REPORT: /var/usage/usage-report.tsv
+      ADMIN_LASTLOGIN_FILE: /var/usage/last-login.tsv
+      INACTIVE_DAYS: ${INACTIVE_DAYS:-180}
       ADMIN_HOLDQ_DIR: /holdq
       # Penangguhan otomatis: panel menerapkan kejadian dari mailserver dan menampilkan batasnya
       AUTO_SUSPEND_ENABLED: ${AUTO_SUSPEND_ENABLED:-1}

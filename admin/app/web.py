@@ -21,7 +21,7 @@ from .fsutil import atomic_write
 from .dms_store import DmsStore, StoreError, UNLIMITED, SEND_STATES, RECEIVE_STATES
 from .holdq import HoldQueue, HoldError
 from .autosuspend import AutoSuspend
-from .lastlogin import LastLogin
+from .lastlogin import LastLogin, fmt_epoch
 from .trust import TrustStore
 from .usage import Usage
 
@@ -223,7 +223,7 @@ class App:
         self.audit = AuditLog(cfg.data_dir, cfg.audit_retention_days)
         self._prune_audit()
         self.usage = Usage(cfg.mail_dir, cfg.domain, background=True, report=cfg.usage_report)
-        self.last = LastLogin(cfg.mail_log)
+        self.last = LastLogin(cfg.mail_log, cfg.lastlogin_file)
         self.holdq = HoldQueue(cfg.holdq_dir)
         self.autosuspend = AutoSuspend(cfg, self.store, self.audit, self.holdq)
         self.sessions = Sessions(cfg.idle_timeout, cfg.absolute_timeout)
@@ -547,6 +547,7 @@ class App:
         restr = self.store.restrictions()
         auto = self.autosuspend.records(restr)
         last = self.last.get()
+        now = time.time()
         out = []
         for email, disabled in self.store.list_accounts():
             local = email.split("@")[0]
@@ -555,7 +556,8 @@ class App:
             rs = restr.get(email, {})
             out.append({"email": email, "disabled": disabled, "used": used, "quota": q,
                         "send": rs.get("send", "allow"), "receive": rs.get("receive", "allow"),
-                        "pct": views.pct(used, q), "pct_f": views.pct_exact(used, q), "last": last.get(email), "aliases": [],
+                        "pct": views.pct(used, q), "pct_f": views.pct_exact(used, q), "last": fmt_epoch(last.get(email)) or None,
+                        "last_ts": last.get(email), "inactive": self.last.inactive(email, now, self.cfg.inactive_days), "aliases": [],
                         "auto": auto.get(email)})
         return out
 
@@ -681,7 +683,7 @@ class App:
         auto = self.autosuspend.records().get(email)
         hb = self.autosuspend.heartbeat() if self.cfg.auto_suspend else ("off", None)
         return Response(200, views.account_page(ctx, {"email": email, "auto": auto, "auto_cfg": self.autosuspend_cfg(), "auto_hb": hb, "used": used, "quota": q, "pct": views.pct(used, q),
-                                                      "disabled": dis, "last": self.last.get().get(email),
+                                                      "disabled": dis, "last": fmt_epoch(self.last.get().get(email)) or None,
                                                       "send": rs["send"], "receive": rs["receive"],
                                                       "webmail": self.cfg.webmail_url}))
 

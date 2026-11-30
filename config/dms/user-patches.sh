@@ -28,6 +28,20 @@ if [[ -f "$REPORT_SRC" ]]; then
   fi
 fi
 
+# Login terakhir per akun untuk panel admin (filter "Tidak aktif"): panel tidak bisa membaca mail.log, jadi loop ini
+# merangkumnya ke /var/usage/last-login.tsv (host: data/usage). Dibatasi timeout dan dimatikan dengan LASTLOGIN_COLLECT=0.
+LL_SRC=/tmp/docker-mailserver/lastlogin-report.sh
+LL_DST=/usr/local/bin/lastlogin-report
+if [[ -f "$LL_SRC" && "${LASTLOGIN_COLLECT:-1}" != "0" ]]; then
+  if install -m 0755 -o root -g root "$LL_SRC" "$LL_DST" && mkdir -p /var/usage; then
+    setsid bash -c 'sleep 30; while true; do timeout 120 /usr/local/bin/lastlogin-report || echo "lastlogin-report gagal $(date)" >&2; sleep 300; done' \
+      </dev/null >/dev/null 2>&1 &
+    echo "user-patches: login terakhir dikumpulkan tiap 5 menit ke /var/usage/last-login.tsv"
+  else
+    echo "user-patches: gagal memasang pengumpul login terakhir" >&2
+  fi
+fi
+
 # Pembatasan kirim/terima per akun (panel admin menulis dua tabel access Postfix di config/dms).
 # DMS hanya memasang check_*_access ke main.cf bila berkasnya SUDAH ada saat start, jadi berkas dibuat di sini
 # dan pemeriksaannya dipasang idempoten (grep menjaga agar tidak ganda bila DMS sudah memasangnya).
