@@ -96,7 +96,7 @@ DELTA_DAYS=7 scripts/migrate-imapsync.sh delta
    - `A mail.bengkayangkab.go.id` ke IP server baru.
    - `MX bengkayangkab.go.id` ke `mail.bengkayangkab.go.id` (prioritas 10).
    - Tambah/ubah TXT SPF, `mail._domainkey` (DKIM), `_dmarc` sesuai output `setup.sh`.
-   - SPF hanya mencantumkan server baru. Jika situs di cPanel mengirim surel atas nama domain ini, tambahkan `a`/`ip4:` server cPanel ke SPF.
+   - SPF: gabungkan dengan rekaman lama (satu rekaman SPF saja), tambahkan `ip4:` server baru dan pertahankan mekanisme cPanel selama situs di cPanel masih mengirim surel. Jika situs di cPanel mengirim surel atas nama domain ini, tambahkan `a`/`ip4:` server cPanel ke SPF.
    - Matikan layanan email lokal cPanel agar tidak menerima surel lagi untuk domain itu: ubah Email Routing menjadi "Remote Mail Exchanger".
 4. Setelah DNS menyebar, ganti `.env`: `CADDY_TLS=<email admin>` lalu `docker compose up -d caddy`. Caddy mengambil sertifikat Let's Encrypt. Lalu `scripts/sync-certs.sh`.
 5. `scripts/migrate-imapsync.sh final` untuk menarik surel yang sempat masuk ke cPanel.

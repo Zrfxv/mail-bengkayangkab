@@ -26,8 +26,8 @@ Ganti `IP_PUBLIK` dengan IP publik server baru. Kolom "Kolom Zone Editor" memaka
 | `admin-mail.bengkayangkab.go.id` | A | `IP_PUBLIK` | 300 | `ADMIN_HOSTNAME` di `.env`, IP sama | Name, Type = A, Address | `dig +short A admin-mail.bengkayangkab.go.id` |
 | `mta-sts.bengkayangkab.go.id` | A | `IP_PUBLIK` | 300 | Nama tetap `mta-sts.${DOMAIN}` (blok situs di `config/caddy/Caddyfile`) | Name, Type = A, Address | `dig +short A mta-sts.bengkayangkab.go.id` |
 | `bengkayangkab.go.id` | MX | `10 mail.bengkayangkab.go.id.` | 300 | `DOMAIN` dan `MAIL_HOSTNAME` di `.env` (output `print-dns.sh`, baris MX) | Name = domain, Type = MX, Priority = 10, Destination = `mail.bengkayangkab.go.id` | `dig +short MX bengkayangkab.go.id` |
-| `bengkayangkab.go.id` | TXT (SPF) | `v=spf1 mx a:mail.bengkayangkab.go.id ~all` | 300 | Output `print-dns.sh`. Tambahkan `ip4:` server lain bila ada pengirim lain (lihat catatan di bawah tabel) | Name = domain, Type = TXT, TXT Data | `dig +short TXT bengkayangkab.go.id` |
-| `mail._domainkey.bengkayangkab.go.id` | TXT (DKIM) | `v=DKIM1; k=rsa; p=...` | 300 | Berkas `config/dms/rspamd/dkim/*/mail.public.dns.txt` (atau `*public.dns.txt`). Selector `mail` dibuat `scripts/setup.sh`. `print-dns.sh` menyambung potongan string menjadi satu nilai | Name = `mail._domainkey.bengkayangkab.go.id.`, Type = TXT, TXT Data = satu string tanpa tanda kutip | `dig +short TXT mail._domainkey.bengkayangkab.go.id` |
+| `bengkayangkab.go.id` | TXT (SPF) | `v=spf1 mx a:mail.bengkayangkab.go.id ip4:IP_PUBLIK ~all` | 300 | Output `print-dns.sh`. Tambahkan juga mekanisme SPF cPanel yang sudah ada (lihat catatan di bawah tabel dan bagian Persiapan sebelum cutover) | Name = domain, Type = TXT, TXT Data | `dig +short TXT bengkayangkab.go.id` |
+| `mail._domainkey.bengkayangkab.go.id` | TXT (DKIM) | `v=DKIM1; k=rsa; p=...` | 300 | Berkas `config/dms/rspamd/dkim/<domain>-mail.public.dns.txt` (DMS 17, kunci privat `<domain>-mail.private` di folder yang sama). Selector `mail` dibuat `scripts/setup.sh`. `print-dns.sh` menyambung potongan string menjadi satu nilai | Name = `mail._domainkey.bengkayangkab.go.id.`, Type = TXT, TXT Data = satu string tanpa tanda kutip | `dig +short TXT mail._domainkey.bengkayangkab.go.id` |
 | `_dmarc.bengkayangkab.go.id` | TXT (DMARC) | `v=DMARC1; p=none; rua=mailto:postmaster@bengkayangkab.go.id` | 300 | `ADMIN_EMAIL` di `.env` jadi alamat `rua` (output `print-dns.sh`) | Name = `_dmarc.bengkayangkab.go.id.`, Type = TXT | `dig +short TXT _dmarc.bengkayangkab.go.id` |
 | `_mta-sts.bengkayangkab.go.id` | TXT | `v=STSv1; id=<angka>` | 300 | `id` boleh string unik apa pun. `print-dns.sh` memakai `cksum` isi `config/caddy/mta-sts.txt`, jadi berubah hanya bila kebijakan berubah. Ubah `id` setiap kebijakan diubah | Name = `_mta-sts.bengkayangkab.go.id.`, Type = TXT | `dig +short TXT _mta-sts.bengkayangkab.go.id` |
 | `_smtp._tls.bengkayangkab.go.id` | TXT (TLS-RPT) | `v=TLSRPTv1; rua=mailto:postmaster@bengkayangkab.go.id` | 300 | `ADMIN_EMAIL` di `.env` | Name = `_smtp._tls.bengkayangkab.go.id.`, Type = TXT | `dig +short TXT _smtp._tls.bengkayangkab.go.id` |
@@ -41,6 +41,55 @@ Kebijakan MTA-STS bukan rekaman DNS. Caddy menyajikannya di `https://mta-sts.ben
 **Catatan SPF.** Bila situs di cPanel mengirim surel atas nama domain (formulir kontak, notifikasi aplikasi), tambahkan `a`, `ip4:` atau `include:` server itu sebelum `~all`. Satu domain hanya boleh punya satu rekaman TXT SPF. Gabungkan, jangan buat dua.
 
 **Catatan nilai lama.** Rekaman yang sudah ada di zona (mis. `A mail`, `MX`, SPF lama) diubah hanya pada hari pengalihan. Rekaman baru yang tidak bentrok (`mta-sts`, `_mta-sts`, `_smtp._tls`, `mail._domainkey`, `admin-mail`, `CAA`) aman ditambahkan lebih awal. `_dmarc` dan SPF baru ikut hari pengalihan bila rekaman lama sudah ada, karena satu nama tidak boleh punya dua rekaman SPF atau DMARC.
+
+## Persiapan sebelum cutover (aman dilakukan sekarang)
+
+Uji kirim dari server baru ke Gmail sebelum DNS dialihkan ditolak dengan galat seperti ini:
+
+```
+550-5.7.26 Your email has been blocked because the sender is unauthenticated.
+Gmail requires all senders to authenticate with either SPF or DKIM.
+DKIM = did not pass, SPF [bengkayangkab.go.id] with ip: [36.67.17.107] = did not pass
+```
+
+Artinya server baru sudah berhasil terhubung ke Gmail lewat port 25 keluar (IP keluar server: `36.67.17.107`), tetapi DNS domain masih rekaman cPanel: SPF belum mengizinkan IP itu dan kunci DKIM server baru belum diterbitkan. Ini normal sebelum cutover dan bukan kerusakan di server. Tiga langkah di bawah aman dipasang sekarang, **tanpa mengubah MX**. Surel masuk tetap ke cPanel sampai hari pengalihan. Nilai lama tidak dihapus, jadi tidak ada yang berubah bagi pengiriman dari cPanel.
+
+**1. SPF: tambahkan `ip4:36.67.17.107` ke rekaman SPF yang sudah ada.** Jangan buat rekaman TXT SPF kedua. Dua rekaman SPF membuat hasilnya `permerror` dan semua pengirim gagal SPF. Ubah rekaman lama di tempat, pertahankan semua mekanisme cPanel, dan sisipkan `ip4:` sebelum `~all`. Contoh (nilai lama Anda bisa berbeda, lihat dengan `dig +short TXT bengkayangkab.go.id`):
+
+```
+Lama : v=spf1 +a +mx +ip4:IP_CPANEL include:spf.cpanel-host.example ~all
+Baru : v=spf1 +a +mx +ip4:IP_CPANEL include:spf.cpanel-host.example ip4:36.67.17.107 ~all
+```
+
+SPF dibatasi 10 pencarian DNS (`include`, `a`, `mx`, `redirect`, `exists`). `ip4:` tidak dihitung, jadi menambahkannya aman. Jangan menambah `include:` atau `a:` baru bila rekaman lama sudah dekat 10. Mekanisme `mx` dan `a:mail.bengkayangkab.go.id` dari output `print-dns.sh` tidak perlu ditambahkan sekarang, karena `ip4:` sudah mencukupi dan baru ikut pada hari pengalihan (MX dan A `mail` menunjuk ke server baru).
+
+**2. DKIM: terbitkan kunci baru di `mail._domainkey`.** Stack ini memakai selector `mail` (dibuat `scripts/setup.sh` dengan `setup config dkim ... selector mail`, kunci di `config/dms/rspamd/dkim/bengkayangkab.go.id-mail.private`, tanda tangan diatur `config/dms/rspamd/override.d/dkim_signing.conf` dengan `selector = "mail"`). Ambil nilai TXT dari `sudo scripts/print-dns.sh` (baris `mail._domainkey`). Periksa dahulu apakah nama itu sudah dipakai:
+
+```bash
+dig +short TXT mail._domainkey.bengkayangkab.go.id
+dig +short TXT default._domainkey.bengkayangkab.go.id    # selector bawaan cPanel
+```
+
+Selector berbeda hidup berdampingan tanpa bentrok. cPanel biasanya memakai selector `default`, jadi `mail` aman ditambahkan, dan tanda tangan cPanel tetap sah. Bila `mail._domainkey` ternyata sudah berisi kunci lain, jangan timpa. Di server baru pakai selector lain (`setup config dkim domain bengkayangkab.go.id keysize 2048 selector baru`, lalu sesuaikan `selector` di `dkim_signing.conf`) atau pastikan kunci lama memang tidak dipakai.
+
+**3. DMARC: tidak diubah.** Biarkan `_dmarc` yang ada. DMARC lulus bila SPF atau DKIM lulus dan selaras dengan domain `From`, jadi dua langkah di atas sudah cukup.
+
+**4. PTR.** Minta ISP membuat PTR `36.67.17.107` menjadi `mail.bengkayangkab.go.id` (bagian di bawah). Rekaman A `mail.bengkayangkab.go.id` harus mengarah balik ke IP itu, dan ini baru terjadi pada hari pengalihan. Sebelum itu A `mail` masih menunjuk ke cPanel, jadi PTR dan A belum cocok. Itu wajar. Untuk uji ke Gmail, SPF dan DKIM yang lulus sudah cukup untuk diterima, walau PTR tanpa A yang cocok bisa menurunkan reputasi.
+
+**Verifikasi setelah TTL lama habis** (lihat TTL dengan `dig TXT bengkayangkab.go.id`, kolom kedua, lalu tunggu selama itu):
+
+```bash
+sudo scripts/print-dns.sh --ip 36.67.17.107          # nilai yang seharusnya
+dig +short TXT bengkayangkab.go.id                   # satu rekaman v=spf1, memuat ip4:36.67.17.107
+dig @8.8.8.8 +short TXT bengkayangkab.go.id          # dari resolver publik
+dig +short TXT mail._domainkey.bengkayangkab.go.id   # v=DKIM1; k=rsa; p=...
+dig +short TXT _dmarc.bengkayangkab.go.id
+dig +short -x 36.67.17.107                           # PTR, setelah ISP selesai
+```
+
+Lalu kirim surel uji dari webmail server baru (atau `swaks`, lihat [UJI-SETELAH-CUTOVER.md](UJI-SETELAH-CUTOVER.md)) ke akun Gmail, buka surel itu, klik **titik tiga > Show original**, dan pastikan `SPF: PASS`, `DKIM: PASS` dengan `d=bengkayangkab.go.id s=mail`, dan `DMARC: PASS`. Bila bounce 550-5.7.26 muncul lagi, rekaman belum menyebar atau salah ketik. Periksa dengan `dig` di atas. Cache DNS Gmail bisa memakan waktu sesuai TTL.
+
+Setelah semua lulus, lanjutkan ke daftar periksa di bawah. Daftar uji setelah pindah ada di [UJI-SETELAH-CUTOVER.md](UJI-SETELAH-CUTOVER.md).
 
 ## Permintaan PTR (rDNS) ke ISP
 

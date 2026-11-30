@@ -59,6 +59,12 @@ else
   sts_id="1"; sts_mx=""; sts_mode=""
 fi
 
+# SPF memuat IP server secara eksplisit: "mx" baru menunjuk server ini setelah MX dialihkan, sedangkan
+# ip4 membuat surel keluar lulus SPF sebelum itu (mis. uji kirim ke Gmail saat MX masih di cPanel).
+spf_ip=""
+if [[ "$IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then spf_ip=" ip4:${IP}"
+elif [[ "$IP" == *:* && "$IP" =~ ^[0-9A-Fa-f:.]+$ ]]; then spf_ip=" ip6:${IP}"; fi
+
 row() { printf '%-6s %-34s %-5s %s\n' "$1" "$2" "$TTL" "$3"; }
 
 cat <<EOF
@@ -72,7 +78,7 @@ row A     "${MAIL_HOSTNAME}."       "${IP}"
 row A     "${ADMIN_HOST}."          "${IP}"
 row A     "mta-sts.${DOMAIN}."      "${IP}"
 row MX    "${DOMAIN}."              "10 ${MAIL_HOSTNAME}."
-row TXT   "${DOMAIN}."              "\"v=spf1 mx a:${MAIL_HOSTNAME} ~all\""
+row TXT   "${DOMAIN}."              "\"v=spf1 mx a:${MAIL_HOSTNAME}${spf_ip} ~all\""
 if [[ -n "$dkim_val" ]]; then
   row TXT "mail._domainkey.${DOMAIN}." "\"${dkim_val}\""
 else
@@ -102,5 +108,7 @@ Autoconfig dan autodiscover: tidak disajikan stack ini (tidak ada di config/cadd
 jadi tidak ada rekaman untuk itu. Pengguna mengisi IMAP ${MAIL_HOSTNAME}:993 dan SMTP :587 atau :465 secara manual.
 
 Sumber DKIM: ${dkim_src}
-Catatan: rekaman SPF, DKIM, dan DMARC di atas menggantikan rekaman lama zona cPanel hanya pada hari pengalihan.
+Catatan: jangan buat rekaman SPF kedua. Bila zona sudah punya SPF cPanel, GABUNGKAN: pertahankan mekanisme lama
+(mis. include:, +a, +mx, ip4: server cPanel) dan tambahkan ip4 server ini. DKIM (selector mail) dan ip4 aman dipasang
+SEBELUM pengalihan MX; jangan ubah MX untuk itu. Lihat bagian "Persiapan sebelum cutover" di docs/DNS-PINDAH-RECORD.md.
 EOF

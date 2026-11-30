@@ -101,6 +101,9 @@ fi
 IP=$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null || echo "IP_PUBLIK_SERVER")
 dkim_file=$(find config/dms/rspamd/dkim config/dms/opendkim/keys -type f \( -name "*public.dns.txt" -o -name mail.txt \) 2>/dev/null | head -1 || true)
 
+SPF_IP=""
+[[ "$IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] && SPF_IP=" ip4:${IP}"
+
 cat <<EOF_DNS
 
 === Rekaman DNS yang perlu ditambahkan (cPanel Zone Editor) ===
@@ -108,7 +111,7 @@ JANGAN ubah rekaman yang ada sebelum hari pengalihan (lihat docs/MIGRASI-CUTOVER
 
 A      ${MAIL_HOSTNAME}.                 ${IP}
 MX     ${DOMAIN}.   10  ${MAIL_HOSTNAME}.
-TXT    ${DOMAIN}.   "v=spf1 mx a:${MAIL_HOSTNAME} ~all"
+TXT    ${DOMAIN}.   "v=spf1 mx a:${MAIL_HOSTNAME}${SPF_IP} ~all"
 TXT    _dmarc.${DOMAIN}.  "v=DMARC1; p=none; rua=mailto:${ADMIN_EMAIL}"
 A      mta-sts.${DOMAIN}.                ${IP}
 A      ${ADMIN_HOSTNAME:-admin-mail.${DOMAIN}}.   ${IP}   (panel admin akun)

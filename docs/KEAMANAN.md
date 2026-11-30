@@ -174,6 +174,7 @@ swaks --to tujuan@contoh.id --from akun@bengkayangkab.go.id --server mail.bengka
 printf 'VRFY admin\r\nQUIT\r\n' | nc mail.bengkayangkab.go.id 25
 ```
 Tes kirim ke alamat Gmail dan buka "Show original": SPF, DKIM, dan DMARC harus `PASS`.
+Daftar uji lengkap setelah DNS dipindah (open relay, pembatasan akun, penangguhan otomatis): [UJI-SETELAH-CUTOVER.md](UJI-SETELAH-CUTOVER.md). Persiapan SPF, DKIM, dan PTR sebelum cutover: [DNS-PINDAH-RECORD.md](DNS-PINDAH-RECORD.md#persiapan-sebelum-cutover-aman-dilakukan-sekarang).
 
 **DNS dan reputasi**
 ```bash
