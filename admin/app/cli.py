@@ -1,4 +1,4 @@
-"""CLI bootstrap: python -m app.cli create-admin <nama> [--role superadmin] | enroll-token <nama> | reset-admin-totp <nama> | list-admins.
+"""CLI bootstrap: python -m app.cli create-admin <nama> [--role superadmin] | enroll-token <nama> | reset-2fa <nama> (alias reset-admin-totp) | list-admins.
 Kata sandi dibaca lewat getpass atau stdin, tidak pernah dari argumen."""
 import argparse
 import getpass
@@ -21,7 +21,7 @@ def main(argv=None):
     c.add_argument("name")
     c.add_argument("--role", choices=auth.ROLES, default="helpdesk")
     sub.add_parser("list-admins")
-    r = sub.add_parser("reset-admin-totp")
+    r = sub.add_parser("reset-2fa", aliases=["reset-admin-totp"])
     r.add_argument("name")
     t = sub.add_parser("enroll-token")
     t.add_argument("name")
@@ -47,7 +47,7 @@ def main(argv=None):
             _print_token(store.create_enroll_token(args.name, cfg.enroll_ttl), cfg)
         else:
             store.reset_totp(args.name)
-            print("2FA %s direset." % args.name)
+            print("2FA %s direset. Rahasia dan kode pemulihan lama tidak berlaku, semua sesinya otomatis berhenti." % args.name)
             _print_token(store.create_enroll_token(args.name, cfg.enroll_ttl), cfg)
     except ValueError as ex:
         print(str(ex), file=sys.stderr)

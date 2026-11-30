@@ -296,6 +296,60 @@ class AdminStore:
             self._save(d)
             return codes
 
+    def verify_second_factor(self, name, code):
+        """Periksa kode TOTP aktif atau kode pemulihan (kode pemulihan langsung dipakai habis). True bila sah."""
+        with self._lock:
+            d = self._load()
+            rec = d.get(name)
+            if rec is None or not rec.get("enrolled"):
+                return False
+            step = verify_totp(rec["totp"], code, rec.get("last_step", 0))
+            if step is not None:
+                rec["last_step"] = step
+                self._save(d)
+                return True
+            digest = _digest(code)
+            if len(_norm_code(code)) == 10 and digest in rec.get("recovery", []):
+                rec["recovery"].remove(digest)
+                self._save(d)
+                return True
+            return False
+
+    def start_change(self, name):
+        """Siapkan rahasia TOTP baru (tertunda). 2FA lama tetap berlaku sampai kode baru dikonfirmasi."""
+        with self._lock:
+            d = self._load()
+            rec = d.get(name)
+            if rec is None or not rec.get("enrolled"):
+                raise ValueError("2FA belum aktif.")
+            rec["pending_totp"] = new_totp_secret()
+            self._save(d)
+            return rec["pending_totp"]
+
+    def pending_secret(self, name):
+        return (self.get(name) or {}).get("pending_totp")
+
+    def confirm_change(self, name, code):
+        """Pasang rahasia baru bila kodenya benar. Kembalikan kode pemulihan baru atau None."""
+        with self._lock:
+            d = self._load()
+            rec = d.get(name)
+            if rec is None or not rec.get("pending_totp"):
+                return None
+            if verify_totp(rec["pending_totp"], code, 0) is None:
+                return None
+            rec["totp"] = rec.pop("pending_totp")
+            rec["last_step"] = int(time.time() // 30)
+            rec["gen"] = rec.get("gen", 0) + 1       # sesi lain milik admin ini tidak berlaku lagi
+            codes = new_recovery_codes()
+            rec["recovery"] = [_digest(c) for c in codes]
+            self._save(d)
+            return codes
+
+    def generation(self, name):
+        rec = self.get(name)
+        return None if rec is None else rec.get("gen", 0)
+
     def verify_password(self, name, password):
         rec = self.get(name)
         return bool(rec) and verify_admin_password(password, rec["pw"])
@@ -335,6 +389,8 @@ class AdminStore:
             d = self._load()
             if name not in d:
                 raise ValueError("Admin tidak ditemukan.")
-            d[name].update({"totp": new_totp_secret(), "enrolled": False, "last_step": 0, "recovery": []})
+            d[name].update({"totp": new_totp_secret(), "enrolled": False, "last_step": 0, "recovery": [],
+                            "gen": d[name].get("gen", 0) + 1})   # semua sesi lama berhenti berlaku
             d[name].pop("enroll_token", None)
+            d[name].pop("pending_totp", None)
             self._save(d)
