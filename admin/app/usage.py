@@ -44,11 +44,15 @@ def walk_size(path, budget):
     return None if failed else total
 
 
-def read_report(path, max_age=6 * 3600):
-    """Baca laporan pemakaian yang ditulis cron di kontainer mailserver (baris: `domain/lokal<TAB>byte`).
-    Mengembalikan dict {"domain/lokal": byte}, atau {} bila tidak ada, rusak, atau lebih tua dari max_age."""
+REPORT_FRESH = 1800  # detik; laporan ditulis tiap 5 menit, lebih tua dari 30 menit dianggap macet
+
+
+def read_report(path, max_age=None):
+    """Baca laporan pemakaian yang ditulis di kontainer mailserver (baris: `domain/lokal<TAB>byte`).
+    Baris yang diawali `#` dan baris rusak diabaikan. Mengembalikan dict {"domain/lokal": byte},
+    atau {} bila tidak ada, tidak terbaca, atau (bila max_age diberikan) lebih tua dari max_age detik."""
     try:
-        if time.time() - os.stat(path).st_mtime > max_age:
+        if max_age is not None and time.time() - os.stat(path).st_mtime > max_age:
             return {}
         with open(path, encoding="ascii", errors="replace") as f:
             lines = f.read().splitlines()
@@ -57,9 +61,20 @@ def read_report(path, max_age=6 * 3600):
     out = {}
     for l in lines:
         key, _, val = l.partition("\t")
-        if val.isdigit() and key:
+        if val.isdigit() and key and not key.startswith("#"):
             out[key] = int(val)
     return out
+
+
+def report_status(path, fresh=REPORT_FRESH):
+    """(state, umur_detik): state "ok", "stale" (lebih tua dari `fresh`), atau "missing" (tidak ada/tidak terbaca)."""
+    try:
+        age = max(0, int(time.time() - os.stat(path).st_mtime))
+        with open(path, "rb") as f:
+            f.read(1)
+    except OSError:
+        return "missing", None
+    return ("ok" if age <= fresh else "stale"), age
 
 
 class Usage:
@@ -89,10 +104,16 @@ class Usage:
                 self._cache[local] = (time.monotonic(), val)
                 self._pending.discard(local)
 
+    def report_state(self):
+        return report_status(self.report)
+
     def _scan(self, local):
-        rep = read_report(self.report).get("%s/%s" % (self.domain, local))
+        entries = read_report(self.report)
+        rep = entries.get("%s/%s" % (self.domain, local))
         if rep is not None:
             return rep
+        if entries and report_status(self.report)[0] == "ok":
+            return 0  # laporan segar mencantumkan semua akun; yang tidak ada belum punya kotak surel
         d = os.path.join(self.mail_dir, self.domain, local)
         try:
             os.stat(d)

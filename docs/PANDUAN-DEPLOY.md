@@ -697,6 +697,7 @@ Pilih salah satu, cron atau timer, bukan keduanya. Salin backup ke luar server s
 | Browser menolak karena HSTS setelah uji | `HSTS_MAX_AGE` terlalu besar saat sertifikat uji | Pakai `300` pada tahap uji, naikkan setelah Let's Encrypt aktif. |
 | Memori habis (`Killed`, kontainer restart, `OOMKilled`) | ClamAV dan mailserver butuh RAM | `free -h`, `sudo docker stats --no-stream`, `sudo docker inspect -f '{{.State.OOMKilled}}' mailserver`. Pastikan RAM 4096 dan swap 2048. Bila masih kurang, `ENABLE_CLAMAV=0` dan `MEM_MAILSERVER=1024m` di `.env`, lalu `sudo docker compose up -d`. |
 | Disk penuh | Log, image, backup | `df -h`, `sudo docker system df`, `sudo docker image prune`. Periksa juga `lvs` di Proxmox (bagian 1.1). |
+| Panel admin: kolom Terpakai `?` dan Pemakaian "tidak diketahui" pada semua akun, ada banner "Laporan pemakaian ... belum ada" | Laporan `data/usage/usage-report.tsv` tidak pernah ditulis. Penyebab di versi lama: skrip laporan hanya dipasang oleh `user-patches.sh`, yang dijalankan DMS hanya saat kontainer mailserver DIBUAT. `git pull` lalu `docker compose up -d` tidak membuat ulang mailserver (definisinya tidak berubah), jadi skrip tidak pernah jalan. Selain itu jadwalnya lewat cron (keluarannya dibuang, gagal diam-diam) dan berkas ditaruh di `/var/mail` yang izinnya diatur DMS/Dovecot, dan laporan lebih tua dari 6 jam diabaikan tanpa tanda. Panel (UID 10001) tidak boleh membaca kotak surel vmail (0700), jadi tanpa laporan hasilnya "tidak diketahui" | `sudo scripts/setup.sh` (membuat `data/usage` 755), `sudo docker compose up -d --force-recreate mailserver admin`, tunggu 1 menit, lalu `sudo scripts/check-usage-report.sh`. Log: `sudo docker logs mailserver 2>&1 \| grep user-patches` dan `data/usage/usage-report.err`. Skrip pemeriksa memastikan laporan ada, berumur < 30 menit, mencantumkan semua akun, dan terbaca dari `admin-panel`; `healthcheck.sh` memanggilnya. Banner yang sama tampil di panel saat laporan hilang atau macet. |
 | Surel keluar masuk spam | PTR, SPF, DKIM, DMARC belum benar | Bagian 10 dan 11, uji dengan mail-tester.com. |
 | `setup.sh`: "Sertifikat belum tersedia" | Caddy belum menerbitkan sertifikat internal | `sudo docker compose logs caddy`, lalu jalankan ulang `sudo scripts/setup.sh`. |
 
@@ -809,7 +810,7 @@ Setelah mengubah `ADMIN_ALLOW`: `sudo docker compose up -d caddy`. Uji dari IP d
 
 ### 17.7 Pemeriksaan
 
-`sudo scripts/healthcheck.sh` memeriksa kontainer `admin-panel`, jawaban `/healthz` lewat Caddy, dan header `X-Robots-Tag`. Bila `ADMIN_ALLOW` tidak mencakup 127.0.0.1, jawaban 403 dianggap normal.
+`sudo scripts/healthcheck.sh` memeriksa kontainer `admin-panel`, jawaban `/healthz` lewat Caddy, header `X-Robots-Tag`, dan laporan pemakaian (`scripts/check-usage-report.sh`: ada, berumur < 30 menit, mencantumkan semua akun). Setelah memperbarui repo yang mengubah `config/dms/`, buat ulang mailserver (`sudo docker compose up -d --force-recreate mailserver`) agar `user-patches.sh` berjalan lagi. Bila `ADMIN_ALLOW` tidak mencakup 127.0.0.1, jawaban 403 dianggap normal.
 
 Pemecahan masalah singkat:
 

@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from app import auth, sha512crypt, validators  # noqa: E402
 from app.audit import AuditLog  # noqa: E402
 from app.dms_store import DmsStore, StoreError, LOCKED_HASH  # noqa: E402
-from app.usage import Usage, read_maildirsize, read_report  # noqa: E402
+from app.usage import Usage, read_maildirsize, read_report, report_status  # noqa: E402
 from app.web import Lockout, Sessions  # noqa: E402
 
 try:
@@ -338,8 +338,55 @@ class UsageTest(TmpCase):
         self.assertEqual(Usage(self.mail, DOM).user_bytes("dewi"), 4096)
         old = time.time() - 7 * 3600
         os.utime(rep, (old, old))
-        self.assertEqual(read_report(rep), {})
+        self.assertEqual(read_report(rep, max_age=6 * 3600), {})
+        self.assertEqual(read_report(rep), {DOM + "/dewi": 4096})  # tanpa batas umur, angka usang tetap terbaca
         self.assertEqual(read_report(os.path.join(self.mail, "tidak-ada")), {})
+
+    def test_report_header_and_status(self):
+        rep = os.path.join(self.mail, "laporan.tsv")
+        self.assertEqual(report_status(rep), ("missing", None))
+        with open(rep, "w") as f:
+            f.write("#generated\t1796015479\n%s/a\t10\n%s/b\t0\n" % (DOM, DOM))
+        self.assertEqual(read_report(rep), {DOM + "/a": 10, DOM + "/b": 0})  # baris #generated bukan akun
+        state, age = report_status(rep)
+        self.assertEqual(state, "ok")
+        self.assertLess(age, 5)
+        old = time.time() - 31 * 60
+        os.utime(rep, (old, old))
+        state, age = report_status(rep)
+        self.assertEqual(state, "stale")
+        self.assertGreaterEqual(age, 31 * 60)
+        self.assertEqual(Usage(self.mail, DOM, report=rep).report_state()[0], "stale")
+
+    def test_fresh_report_missing_key_is_zero_stale_falls_back(self):
+        rep = os.path.join(self.mail, "laporan.tsv")
+        with open(rep, "w") as f:
+            f.write("#generated\t1\n%s/a\t10\n" % DOM)
+        u = Usage(self.mail, DOM, report=rep)
+        self.assertEqual(u.user_bytes("a"), 10)
+        self.assertEqual(u.user_bytes("baru"), 0)  # laporan segar tanpa akun ini
+        d = os.path.join(self.mail, DOM, "b", "cur")
+        os.makedirs(d)
+        with open(os.path.join(d, "m"), "wb") as f:
+            f.write(b"x" * 7)
+        old = time.time() - 3600
+        os.utime(rep, (old, old))
+        self.assertEqual(Usage(self.mail, DOM, report=rep).user_bytes("b"), 7)  # laporan macet: pindai langsung
+        os.remove(rep)
+        self.assertEqual(Usage(self.mail, DOM, report=rep).user_bytes("b"), 7)
+
+    def test_missing_report_and_unreadable_mail_is_unknown(self):
+        if os.geteuid() == 0:
+            self.skipTest("root mengabaikan izin berkas")
+        d = os.path.join(self.mail, DOM, "kunci")
+        os.makedirs(d)
+        os.chmod(os.path.join(self.mail, DOM), 0)
+        try:
+            u = Usage(self.mail, DOM, report=os.path.join(self.mail, "tidak-ada.tsv"))
+            self.assertIsNone(u.user_bytes("kunci"))
+            self.assertEqual(u.report_state()[0], "missing")
+        finally:
+            os.chmod(os.path.join(self.mail, DOM), 0o700)
 
     def test_background_does_not_block(self):
         d = os.path.join(self.mail, DOM, "rani", "cur")

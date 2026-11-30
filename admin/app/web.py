@@ -157,7 +157,7 @@ class App:
         self.store = DmsStore(cfg.dms_dir, cfg.data_dir, cfg.domain, cfg.default_quota_mb)
         self.admins = auth.AdminStore(cfg.data_dir)
         self.audit = AuditLog(cfg.data_dir)
-        self.usage = Usage(cfg.mail_dir, cfg.domain, background=True)
+        self.usage = Usage(cfg.mail_dir, cfg.domain, background=True, report=cfg.usage_report)
         self.last = LastLogin(cfg.mail_log)
         self.sessions = Sessions(cfg.idle_timeout, cfg.absolute_timeout)
         self.lock_user = Lockout()
@@ -311,8 +311,21 @@ class App:
                         "pct": views.pct(used, q), "last": last.get(email)})
         return out
 
+    def usage_warning(self):
+        """Teks peringatan bila laporan pemakaian dari mailserver tidak ada atau macet, selain itu None."""
+        state, age = self.usage.report_state()
+        if state == "missing":
+            return ("Laporan pemakaian dari mailserver belum ada atau tidak terbaca, sehingga pemakaian tampil \"tidak diketahui\". "
+                    "Jalankan scripts/check-usage-report.sh di server, lalu buat ulang kontainer mailserver "
+                    "(docker compose up -d --force-recreate mailserver). Lihat PANDUAN-DEPLOY bagian 15.")
+        if state == "stale":
+            return ("Laporan pemakaian terakhir diperbarui %d menit lalu (seharusnya tiap 5 menit), angka di bawah bisa usang. "
+                    "Jalankan scripts/check-usage-report.sh di server." % (age // 60))
+        return None
+
     @route("GET", "/", "any")
     def dashboard(self, req, sess, ctx):
+        ctx["warn"] = self.usage_warning()
         rows = self.rows()
         total_used = sum(r["used"] or 0 for r in rows)
         d = {"disk": self.usage.disk(), "count": len(rows), "disabled": sum(1 for r in rows if r["disabled"]),
@@ -322,6 +335,7 @@ class App:
 
     @route("GET", "/accounts", "any")
     def accounts(self, req, sess, ctx):
+        ctx["warn"] = self.usage_warning()
         q = req.q("q").strip().lower()[:64]
         sort = "usage" if req.q("sort") == "usage" else "email"
         rows = [r for r in self.rows() if q in r["email"]]

@@ -60,6 +60,8 @@ def page(title, body, ctx, active=""):
             sec = (' <code id="gp" class="secret">%s</code> <button type="button" class="btn small" data-copy="gp">Salin</button>'
                    ' <span class="muted">Tampil sekali saja, catat sekarang.</span>') % e(secret)
         flash += '<div class="flash %s" role="status">%s%s</div>' % (e(kind), e(text), sec)
+    if ctx.get("warn"):
+        flash += '<div class="flash err" role="alert">%s</div>' % e(ctx["warn"])
     return ('<!doctype html><html lang="id"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             '<meta name="color-scheme" content="light dark">'

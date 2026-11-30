@@ -52,6 +52,7 @@ chk "header Server tidak bocor" no_server_header
 chk "/installer/ diblokir (404)" installer_blocked
 chk "TLS 1.2 diterima di 993" tls12_ok
 chk "TLS 1.1 ditolak di 993 (server membalas penolakan)" tls_old_rejected
+chk "laporan pemakaian panel segar dan lengkap (scripts/check-usage-report.sh)" "$ROOT_DIR/scripts/check-usage-report.sh" --quiet
 chk "izin .env 600" env_perm
 chk "disk data < 85%" disk_ok
 chk "swap aktif" swap_on

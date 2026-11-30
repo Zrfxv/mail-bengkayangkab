@@ -102,6 +102,24 @@ class WebTest(unittest.TestCase):
         code = auth.totp_now(rec["totp"], time.time() + 30)
         return c, c.post("/login", username=name, password=pw, code=code)
 
+    def test_usage_report_banner(self):
+        import time
+        rep = os.path.join(self.tmp, "usage-report.tsv")
+        self.app.cfg.usage_report = rep
+        self.app.usage.report = rep
+        c = self.login("budi", SUPER_PW)
+        for path in ("/", "/accounts"):
+            body = c.req("GET", path)[2]
+            self.assertIn("Laporan pemakaian dari mailserver belum ada", body)
+            self.assertIn("check-usage-report.sh", body)
+        open(rep, "w").write("#generated\t1\n")
+        old = time.time() - 40 * 60
+        os.utime(rep, (old, old))
+        self.assertIn("diperbarui 40 menit lalu", c.req("GET", "/accounts")[2])
+        os.utime(rep, None)
+        for path in ("/", "/accounts"):
+            self.assertNotIn("Laporan pemakaian", c.req("GET", path)[2])
+
     # ---- tes -------------------------------------------------------
     def test_login_page_headers(self):
         c = self.client()

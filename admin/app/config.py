@@ -9,6 +9,7 @@ class Config:
     dms_dir: str = "/dms"
     mail_dir: str = "/var/mail"
     data_dir: str = "/data"
+    usage_report: str = "/var/usage/usage-report.tsv"
     domain: str = "bengkayangkab.go.id"
     default_quota_mb: int = 1024
     bind: str = "0.0.0.0"
@@ -33,6 +34,7 @@ class Config:
         c.dms_dir = env.get("ADMIN_DMS_DIR", c.dms_dir)
         c.mail_dir = env.get("ADMIN_MAIL_DIR", c.mail_dir)
         c.data_dir = env.get("ADMIN_DATA_DIR", c.data_dir)
+        c.usage_report = env.get("ADMIN_USAGE_REPORT", c.usage_report)
         c.domain = env.get("ALLOWED_DOMAIN", c.domain).strip().lower()
         c.default_quota_mb = int(env.get("DEFAULT_QUOTA_MB", c.default_quota_mb))
         c.bind = env.get("ADMIN_BIND", c.bind)

@@ -31,6 +31,8 @@ services:
       - ./data/mail-data:/var/mail
       - ./data/mail-state:/var/mail-state
       - ./data/mail-logs:/var/log/mail
+      # Laporan pemakaian per kotak surel (ditulis config/dms/usage-report.sh), dibaca panel admin
+      - ./data/usage:/var/usage
       - ./config/dms:/tmp/docker-mailserver
       - ./data/certs:/certs:ro
       - /etc/localtime:/etc/localtime:ro
@@ -155,7 +157,7 @@ services:
     # - TIDAK memakai docker.sock. Alternatif itu (seperti dms-gui) setara akses root ke host, jadi ditolak.
     # - TIDAK ada helper berhak istimewa. Panel menulis langsung berkas akun DMS, yang diterapkan DMS otomatis.
     # - Panel dapat mengubah akun, kuota, dan alias. Pemakaian per kotak surel dibaca dari
-    #   /var/mail/usage-report.tsv (ditulis cron di mailserver, lihat config/dms/usage-report.sh). Panel
+    #   /var/usage/usage-report.tsv (ditulis loop di mailserver, lihat config/dms/usage-report.sh). Panel
     #   berjalan UID 10001 tanpa kapabilitas, jadi tidak membaca isi kotak surel (vmail, mode 0700);
     #   bila laporan tidak ada, pemakaian tampil "tidak diketahui", bukan 0.
     # - DMS mengharuskan berkas akun berada di akar config/dms, sehingga folder itu harus rw (os.replace
@@ -193,6 +195,7 @@ services:
       - ./config/dms/fail2ban-jail.cf:/dms/fail2ban-jail.cf:ro
       - ./config/dms/rspamd:/dms/rspamd:ro
       - ./data/mail-data:/var/mail:ro
+      - ./data/usage:/var/usage:ro
       - ./data/mail-logs:/var/log/mail:ro
       - ./data/admin:/data
     environment:
@@ -201,6 +204,7 @@ services:
       DEFAULT_QUOTA_MB: ${DEFAULT_QUOTA_MB:-1024}
       ADMIN_DMS_DIR: /dms
       ADMIN_MAIL_DIR: /var/mail
+      ADMIN_USAGE_REPORT: /var/usage/usage-report.tsv
       ADMIN_DATA_DIR: /data
       ADMIN_MAIL_LOG: /var/log/mail/mail.log
       PORT: 8080

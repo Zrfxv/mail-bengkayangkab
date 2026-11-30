@@ -60,8 +60,10 @@ if (( fresh_env )) && (( mem_mb >= 3500 )); then
 fi
 load_env
 
-mkdir -p data/{mail-data,mail-state,mail-logs,certs,caddy,roundcube/db} backups migration/logs
+mkdir -p data/{mail-data,mail-state,mail-logs,usage,certs,caddy,roundcube/db} backups migration/logs
 chmod 700 data/certs backups migration/logs
+# Laporan pemakaian untuk panel admin: ditulis mailserver (root), dibaca panel (UID lain), jadi harus 755.
+chmod 755 data/usage
 # Panel admin: data/admin (admins.json, audit.log) hanya untuk UID panel.
 mkdir -p data/admin
 chmod 700 data/admin
