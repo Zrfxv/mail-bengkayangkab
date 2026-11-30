@@ -460,16 +460,39 @@ def audit_page(ctx, entries):
     return page("Log audit", body, ctx, "/audit")
 
 
-def admins_page(ctx, admins):
-    rows = "".join('<tr><td data-label="Admin">%s</td><td data-label="Peran">%s</td><td data-label="2FA">%s</td><td class="act">'
-                   '<form method="post" action="/admins/reset-totp" data-confirm="Reset 2FA admin ini? Semua sesi dan kode pemulihannya dicabut.">%s<input type="hidden" name="name" value="%s">'
-                   '<button class="btn small ghost" type="submit">Reset 2FA</button></form>%s</td></tr>' % (
-                       e(n), e(r), "aktif" if en else "belum",
-                       csrf_field(ctx), e(n),
-                       (' <form method="post" action="/admins/revoke-devices" data-confirm="Cabut semua perangkat tepercaya admin ini?">%s'
-                        '<input type="hidden" name="name" value="%s"><button class="btn small ghost" type="submit">Cabut perangkat tepercaya</button></form>'
-                        % (csrf_field(ctx), e(n))) if ctx.get("trust_days") else "") for n, r, en in admins)
-    body = '<table class="tbl"><thead><tr><th>Admin</th><th>Peran</th><th>2FA</th><th></th></tr></thead><tbody>%s</tbody></table>' % rows
+def admins_page(ctx, admins, me=""):
+    def form(action, name, inner, confirm=""):
+        return ('<form method="post" action="%s"%s>%s<input type="hidden" name="name" value="%s">%s</form>'
+                % (action, (' data-confirm="%s"' % e(confirm)) if confirm else "", csrf_field(ctx), e(name), inner))
+
+    def manage(a):
+        n = a["name"]
+        if n == me:
+            return '<span class="muted">Akun Anda</span>'
+        other = "helpdesk" if a["role"] == "superadmin" else "superadmin"
+        parts = [
+            form("/admins/role", n, '<input type="hidden" name="role" value="%s"><button class="btn small ghost" type="submit">Jadikan %s</button>' % (other, other),
+                 "Ubah peran %s menjadi %s? Sesinya dicabut." % (n, other)),
+            form("/admins/reset-password", n, '<button class="btn small ghost" type="submit">Reset kata sandi</button>',
+                 "Buat kata sandi baru untuk %s? Sesi dan perangkat tepercayanya dicabut." % n),
+            form("/admins/reset-totp", n, '<button class="btn small ghost" type="submit">Reset 2FA</button>',
+                 "Reset 2FA admin ini? Semua sesi dan kode pemulihannya dicabut."),
+            form("/admins/toggle", n, '<input type="hidden" name="disable" value="%s"><button class="btn small ghost" type="submit">%s</button>'
+                 % ("0" if a["disabled"] else "1", "Aktifkan" if a["disabled"] else "Nonaktifkan"),
+                 "" if a["disabled"] else "Nonaktifkan %s? Sesinya dicabut dan tidak bisa masuk." % n),
+        ]
+        if ctx.get("trust_days"):
+            parts.append(form("/admins/revoke-devices", n, '<button class="btn small ghost" type="submit">Cabut perangkat tepercaya</button>',
+                              "Cabut semua perangkat tepercaya admin ini?"))
+        parts.append(form("/admins/delete", n, '<label class="muted">Ketik <b>%s</b> untuk menghapus<input name="confirm" required maxlength="64" autocomplete="off" autocapitalize="none"></label>'
+                          '<button class="btn small danger" type="submit">Hapus admin</button>' % e(n)))
+        return '<details class="adm-menu"><summary class="btn small">Kelola</summary><div class="adm-panel">%s</div></details>' % "".join(parts)
+
+    rows = "".join(
+        '<tr><td data-label="Admin">%s</td><td data-label="Peran">%s</td><td data-label="Status">%s</td><td data-label="2FA">%s</td><td class="act">%s</td></tr>' % (
+            e(a["name"]), e(a["role"]), "nonaktif" if a["disabled"] else "aktif", "aktif" if a["enrolled"] else "belum", manage(a))
+        for a in admins)
+    body = '<table class="tbl"><thead><tr><th>Admin</th><th>Peran</th><th>Status</th><th>2FA</th><th></th></tr></thead><tbody>%s</tbody></table>' % rows
     return page("Admin panel", body, ctx, "", actions='<a class="btn" href="/admins/new">+ Tambah admin</a>')
 
 

@@ -210,3 +210,14 @@ ul.plain { list-style: none; padding: 0; margin: 0 0 8px; }
   .user .menu a, .user .menu button { padding: 12px 14px; }
 }
 @media (prefers-reduced-motion: no-preference) { label.opt { transition: border-color .15s, background-color .15s; } }
+
+/* kelola admin */
+.adm-menu { display: inline-block; text-align: left; }
+.adm-menu summary { cursor: pointer; list-style: none; display: inline-block; }
+.adm-menu summary::-webkit-details-marker { display: none; }
+.adm-panel { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; min-width: 220px; }
+.adm-panel form { margin: 0; }
+.adm-panel label { display: block; font-size: 13px; margin-bottom: 4px; }
+.adm-panel input[name=confirm] { width: 100%; box-sizing: border-box; }
+.tbl td.act .adm-panel form { display: block; margin: 0; }
+@media (max-width: 720px) { .adm-menu, .adm-panel { width: 100%; box-sizing: border-box; } }

@@ -891,7 +891,7 @@ class App:
 
     @route("GET", "/admins", "super")
     def admins_get(self, req, sess, ctx):
-        return Response(200, views.admins_page(ctx, self.admins.list()))
+        return Response(200, views.admins_page(ctx, self.admins.overview(), sess.user))
 
     @route("GET", "/admins/new", "super")
     def admins_new_get(self, req, sess, ctx):
@@ -926,6 +926,82 @@ class App:
         self.revoke_trust(sess.user, sess.role, req.ip, name, "reset 2FA")
         return self.back(sess, req, "ok", "2FA %s direset. Admin itu mendaftar ulang 2FA saat masuk berikutnya (kolom 2FA dikosongkan, cukup kata sandi). Tidak ada token yang perlu diserahkan." % name,
                          None, "/admins")
+
+    def _admin_target(self, req, sess, self_msg=None):
+        """Nama admin dari form. Kembalikan (nama, None) atau (None, respons galat)."""
+        name = req.f("name").strip().lower()[:64]
+        if self.admins.get(name) is None:
+            return None, self.back(sess, req, "err", "Admin tidak ditemukan.", to="/admins")
+        if self_msg and name == sess.user:
+            return None, self.back(sess, req, "err", self_msg, to="/admins")
+        return name, None
+
+    @route("POST", "/admins/role", "super")
+    def admins_role(self, req, sess, ctx):
+        name, bad = self._admin_target(req, sess, "Anda tidak dapat mengubah peran Anda sendiri.")
+        if bad:
+            return bad
+        role = req.f("role")
+        try:
+            self.admins.set_role(name, role)
+        except ValueError as ex:
+            self.log(sess, req, "ubah_peran_admin", name, "gagal")
+            return self.back(sess, req, "err", str(ex), to="/admins")
+        self.sessions.destroy_user(name)
+        self.log(sess, req, "ubah_peran_admin", "%s -> %s" % (name, role))
+        return self.back(sess, req, "ok", "Peran %s diubah menjadi %s. Sesi admin itu dicabut." % (name, role), to="/admins")
+
+    @route("POST", "/admins/reset-password", "super")
+    def admins_reset_password(self, req, sess, ctx):
+        name, bad = self._admin_target(req, sess, "Untuk kata sandi Anda sendiri pakai menu Kata sandi saya.")
+        if bad:
+            return bad
+        pw = auth.generate_password(16)
+        try:
+            self.admins.reset_password(name, pw)
+        except ValueError as ex:
+            self.log(sess, req, "reset_sandi_admin", name, "gagal")
+            return self.back(sess, req, "err", str(ex), to="/admins")
+        self.sessions.destroy_user(name)
+        self.revoke_trust(sess.user, sess.role, req.ip, name, "reset kata sandi")
+        self.log(sess, req, "reset_sandi_admin", name)
+        sess.flash.append(("ok", "Kata sandi baru admin %s (tampil sekali):" % name, pw))
+        return self.back(sess, req, "ok", "Kata sandi %s direset. Serahkan lewat jalur aman. 2FA admin itu tidak berubah." % name, None, "/admins")
+
+    @route("POST", "/admins/toggle", "super")
+    def admins_toggle(self, req, sess, ctx):
+        name, bad = self._admin_target(req, sess, "Anda tidak dapat menonaktifkan akun Anda sendiri.")
+        if bad:
+            return bad
+        disable = req.f("disable") == "1"
+        try:
+            self.admins.set_disabled(name, disable)
+        except ValueError as ex:
+            self.log(sess, req, "nonaktifkan_admin" if disable else "aktifkan_admin", name, "gagal")
+            return self.back(sess, req, "err", str(ex), to="/admins")
+        if disable:
+            self.sessions.destroy_user(name)
+            self.revoke_trust(sess.user, sess.role, req.ip, name, "dinonaktifkan")
+        self.log(sess, req, "nonaktifkan_admin" if disable else "aktifkan_admin", name)
+        return self.back(sess, req, "ok", "Admin %s %s." % (name, "dinonaktifkan" if disable else "diaktifkan"), to="/admins")
+
+    @route("POST", "/admins/delete", "super")
+    def admins_delete(self, req, sess, ctx):
+        name, bad = self._admin_target(req, sess, "Anda tidak dapat menghapus akun Anda sendiri.")
+        if bad:
+            return bad
+        if req.f("confirm").strip().lower() != name:
+            self.log(sess, req, "hapus_admin", name, "gagal")
+            return self.back(sess, req, "err", "Konfirmasi tidak cocok. Ketik nama admin %s persis untuk menghapus." % name, to="/admins")
+        try:
+            self.admins.delete(name)
+        except ValueError as ex:
+            self.log(sess, req, "hapus_admin", name, "gagal")
+            return self.back(sess, req, "err", str(ex), to="/admins")
+        self.sessions.destroy_user(name)
+        self.revoke_trust(sess.user, sess.role, req.ip, name, "admin dihapus")
+        self.log(sess, req, "hapus_admin", name)
+        return self.back(sess, req, "ok", "Admin %s dihapus." % name, to="/admins")
 
     # ---- perangkat tepercaya --------------------------------------
     @route("GET", "/devices", "any")
