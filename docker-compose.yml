@@ -87,6 +87,8 @@ services:
       # Penangguhan otomatis akun yang mengirim tidak wajar (docs/AKUN-SPAM.md). Skrip deteksi membaca ini
       # dan mengirim pemberitahuan ke ADMIN_EMAIL.
       ADMIN_EMAIL: ${ADMIN_EMAIL}
+      # Tautan halaman Pensiun di ringkasan bulanan (config/dms/pensiun-digest.sh)
+      ADMIN_HOSTNAME: ${ADMIN_HOSTNAME:-admin-mail.${DOMAIN}}
       AUTO_SUSPEND_ENABLED: ${AUTO_SUSPEND_ENABLED:-1}
       AUTO_SUSPEND_PER_HOUR: ${AUTO_SUSPEND_PER_HOUR:-100}
       AUTO_SUSPEND_PER_DAY: ${AUTO_SUSPEND_PER_DAY:-500}
@@ -240,6 +242,7 @@ services:
       - ./config/dms/account-status.sh:/dms/account-status.sh:ro
       - ./config/dms/cert-sync.sh:/dms/cert-sync.sh:ro
       - ./config/dms/stack-alerts.sh:/dms/stack-alerts.sh:ro
+      - ./config/dms/pensiun-digest.sh:/dms/pensiun-digest.sh:ro
       - ./config/dms/dovecot.cf:/dms/dovecot.cf:ro
       - ./config/dms/postfix-main.cf:/dms/postfix-main.cf:ro
       - ./config/dms/fail2ban-jail.cf:/dms/fail2ban-jail.cf:ro

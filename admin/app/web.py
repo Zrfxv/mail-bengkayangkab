@@ -20,6 +20,8 @@ from .config import Config
 from .fsutil import atomic_write
 from .dms_store import DmsStore, StoreError, UNLIMITED, SEND_STATES, RECEIVE_STATES
 from .holdq import HoldQueue, HoldError
+from . import pensiun_export
+from .employees import EmployeeStore
 from .autosuspend import AutoSuspend
 from .lastlogin import LastLogin, fmt_epoch
 from .trust import TrustStore
@@ -225,6 +227,7 @@ class App:
         self.usage = Usage(cfg.mail_dir, cfg.domain, background=True, report=cfg.usage_report)
         self.last = LastLogin(cfg.mail_log, cfg.lastlogin_file)
         self.holdq = HoldQueue(cfg.holdq_dir)
+        self.employees = EmployeeStore(cfg.data_dir)
         self.autosuspend = AutoSuspend(cfg, self.store, self.audit, self.holdq)
         self.sessions = Sessions(cfg.idle_timeout, cfg.absolute_timeout)
         self.lock_user = Lockout(path=os.path.join(cfg.data_dir, "lockout-user.json"))
@@ -245,11 +248,26 @@ class App:
         except OSError as ex:
             sys.stderr.write("pemangkasan audit gagal: %s\n" % type(ex).__name__)
 
+    def export_pensiun(self):
+        """Tulis status.tsv untuk ringkasan bulanan. Dipanggil saat start, tiap perubahan akun/pegawai, dan tiap jam.
+        Tidak pernah melempar: kegagalan hanya dicatat ke stderr tanpa data pribadi."""
+        try:
+            accounts = [e for e, _ in self.store.list_accounts()]
+            pensiun_export.tulis_status(self.cfg, accounts, self.employees)
+            return True
+        except Exception as ex:  # noqa: BLE001 - ekspor tidak boleh menjatuhkan panel
+            sys.stderr.write("ekspor status pensiun gagal: %s\n" % type(ex).__name__)
+            return False
+
     def maintenance_loop(self, interval=3600, stop=None):
-        """Pangkas audit sekali sehari (dicek tiap jam). Dijalankan di utas latar oleh serve()."""
+        """Ekspor status pensiun saat mulai dan tiap interval; pangkas audit sekali sehari. Utas latar serve()."""
         last = time.time()
+        self.export_pensiun()
         while not (stop and stop.is_set()):
             time.sleep(interval) if stop is None else stop.wait(interval)
+            if stop and stop.is_set():
+                break
+            self.export_pensiun()
             if time.time() - last >= 86400:
                 last = time.time()
                 self._prune_audit()
@@ -657,6 +675,7 @@ class App:
         for em in emails:
             self.store.delete_account(em)
             self.log(sess, req, "hapus_akun", em)
+        self.export_pensiun()
         return self.back(sess, req, "ok", "%d akun dihapus. Data surel di disk perlu dibersihkan manual." % len(emails), to="/accounts")
 
     @staticmethod
@@ -742,6 +761,7 @@ class App:
             return Response(400, views.new_account_page({**ctx, "flash": [("err", str(ex), None)]}, self.cfg.domain,
                                                          self.cfg.default_quota_mb, {"local": local, "quota_mb": req.f("quota_mb")}))
         self.log(sess, req, "tambah_akun", email)
+        self.export_pensiun()
         return self.back(sess, req, "ok", "Akun %s dibuat." % email, pw if show else None, "/account?email=" + quote(email))
 
     @route("POST", "/account/password", "any")
@@ -859,6 +879,7 @@ class App:
             return self.back(sess, req, "err", "Konfirmasi tidak cocok. Akun tidak dihapus.", to="/account?email=" + quote(email))
         self.store.delete_account(email)
         self.log(sess, req, "hapus_akun", email)
+        self.export_pensiun()
         return self.back(sess, req, "ok", "Akun %s dihapus. Data surel di disk perlu dibersihkan manual." % email, to="/accounts")
 
     # ---- alias -----------------------------------------------------

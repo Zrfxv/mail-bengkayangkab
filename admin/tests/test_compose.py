@@ -26,6 +26,8 @@ class ComposeTest(unittest.TestCase):
         patches = open(os.path.join(ROOT, "config", "dms", "user-patches.sh"), encoding="utf-8").read()
         self.assertIn("cert-sync:60:600", patches)
         self.assertIn("stack-alerts:60:900", patches)
+        self.assertIn("pensiun-digest:60:3600", patches)
+        self.assertIn("ADMIN_HOSTNAME: ${ADMIN_HOSTNAME:-admin-mail.${DOMAIN}}", COMPOSE[:COMPOSE.index("\n  admin:")])
 
     def test_new_env_vars_documented_with_defaults(self):
         for var, default in (("ALERTS_ENABLED", "1"), ("ALERT_DISK_PERCENT", "85"), ("ALERT_CERT_DAYS", "14"),

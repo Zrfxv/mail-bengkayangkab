@@ -139,8 +139,9 @@ fi
 
 # Sinkronisasi sertifikat otomatis (pengganti cron scripts/sync-certs.sh): salin sertifikat Caddy ke /certs tiap 10 menit
 # dan muat ulang Postfix/Dovecot bila berubah. Peringatan disk, sertifikat, dan backup ke ADMIN_EMAIL tiap 15 menit.
+# Ringkasan pensiun bulanan ke ADMIN_EMAIL (pensiun-digest) dicek tiap jam, surel paling banyak sekali per bulan.
 # Keduanya loop latar yang berhenti bersama kontainer, dibatasi timeout, dan tidak pernah menghentikan mailserver.
-for pair in "cert-sync:60:600" "stack-alerts:60:900"; do
+for pair in "cert-sync:60:600" "stack-alerts:60:900" "pensiun-digest:60:3600"; do
   IFS=: read -r name tmo every <<<"$pair"
   src="/tmp/docker-mailserver/$name.sh"
   if [[ -f "$src" ]]; then
