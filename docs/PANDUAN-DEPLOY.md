@@ -767,6 +767,7 @@ nano .env
 | `ADMIN_ALLOW` | Daftar CIDR yang boleh membuka panel, dipisah spasi. Bawaan `0.0.0.0/0 ::/0` (terbuka untuk semua). Batasi bila ada IP tetap atau VPN, mis. `203.0.113.10/32 10.8.0.0/24`. Bila tidak ada (IP kantor dinamis), biarkan terbuka dan pakai lapisan di bawah |
 | `ADMIN_BASIC_USER`, `ADMIN_BASIC_HASH` | Basic auth Caddy opsional di depan halaman login. Buat dengan `scripts/admin-basic-auth.sh`. Kosong = mati |
 | `AUDIT_RETENTION_DAYS` | Umur audit (hari) sebelum dipangkas otomatis. Bawaan 365, 0 = tidak dipangkas |
+| `ADMIN_TRUST_DAYS` | Masa "percayai perangkat ini" di login panel (bawaan 30 hari, 0 = fitur mati). Lihat KEAMANAN.md 9.1a |
 | `ADMIN_SESSION_IDLE_MIN`, `ADMIN_SESSION_MAX_HOURS`, `ADMIN_ENROLL_TOKEN_HOURS` | Batas sesi diam (20 menit), sesi total (8 jam), dan masa token pendaftaran 2FA (24 jam) |
 | `MEM_ADMIN` | Batas memori kontainer, bawaan `96m` |
 | `ADMIN_UID`, `ADMIN_GID` | Pemilik proses panel dan folder `data/admin`, bawaan `10001` |

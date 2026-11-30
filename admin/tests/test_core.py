@@ -628,6 +628,10 @@ class AuditPruneTest(TmpCase):
     def test_default_retention_and_env(self):
         self.assertEqual(Config().audit_retention_days, 365)
         self.assertEqual(Config.from_env({}).audit_retention_days, 365)
+        self.assertEqual(Config.from_env({}).trust_days, 30)
+        self.assertEqual(Config.from_env({"ADMIN_TRUST_DAYS": "0"}).trust_days, 0)
+        self.assertEqual(Config.from_env({"ADMIN_TRUST_DAYS": "7"}).trust_days, 7)
+        self.assertEqual(Config.from_env({"ADMIN_TRUST_DAYS": "x"}).trust_days, 30)
         self.assertEqual(Config.from_env({"AUDIT_RETENTION_DAYS": "90"}).audit_retention_days, 90)
         self.assertEqual(Config.from_env({"AUDIT_RETENTION_DAYS": "abc"}).audit_retention_days, 365)
         self.assertEqual(Config.from_env({"AUDIT_RETENTION_DAYS": "-4"}).audit_retention_days, 365)

@@ -300,6 +300,20 @@ Serahkan password awal dan token lewat jalur yang berbeda.
 
 **Reset dan ganti 2FA.** Superadmin dapat mereset 2FA admin lain (rahasia dan kode pemulihan lama dibuang, setiap sesi admin itu dicabut lewat penghitung generasi 2FA di `admins.json`, token baru dibuat, dicatat `reset_2fa`). Admin mengganti 2FA sendiri lewat **Ganti 2FA saya** setelah membuktikan password dan kode TOTP atau kode pemulihan saat ini. Rahasia baru disimpan sebagai tertunda dan baru menggantikan yang lama setelah kode barunya benar, lalu kode pemulihan lama diganti dan sesi lain dicabut. Percobaan salah memakai penguncian terpisah dari login (kunci `r:`), sama seperti buat ulang kode pemulihan. Semua POST wajib token CSRF. Darurat lewat server: `docker compose exec admin python -m app.cli reset-2fa NAMA`, yang juga mencabut sesi berjalan tanpa memulai ulang kontainer.
 
+### 9.1a Perangkat tepercaya (opsional, melewati kode 2FA)
+
+Kotak **Percayai perangkat ini selama 30 hari** di halaman login melewati **hanya kode 2FA** pada login berikutnya dari peramban yang sama. Kata sandi selalu diminta. Kode: `admin/app/trust.py`, `AdminStore.authenticate(..., trusted=True)`.
+
+- **Cookie:** `__Host-trust`, Secure, HttpOnly, SameSite=Strict, Path=/, tanpa Domain, `Max-Age` sesuai `ADMIN_TRUST_DAYS`. Isinya token acak (`secrets.token_urlsafe(32)`).
+- **Penyimpanan:** `data/admin/trusted-devices.json` (izin 600) hanya memuat hash SHA-256 token, nama admin, waktu buat dan kedaluwarsa, label perangkat dari User-Agent (dipotong 60 karakter, hanya untuk tampilan, tidak pernah dipercaya untuk keputusan keamanan), generasi 2FA, dan versi kata sandi (hash dari hash scrypt). Token tidak pernah ditulis ke audit atau log.
+- **Syarat lolos:** kata sandi benar, catatan milik admin yang sama, belum kedaluwarsa, dan generasi 2FA serta versi kata sandi masih sama. Admin yang belum mendaftar 2FA tidak pernah dilewati. Bila kolom kode diisi, kode itu tetap diperiksa seperti biasa.
+- **Pencabutan otomatis:** kata sandi diganti, 2FA direset (panel atau CLI `reset-2fa`), 2FA diganti, atau kode pemulihan dibuat ulang. Dua yang pertama juga gugur lewat pemeriksaan generasi dan versi, jadi tetap aman walau berkas tidak sempat dibersihkan.
+- **Pengelolaan:** admin melihat dan mencabut perangkatnya di menu **Perangkat tepercaya**. Superadmin mencabut semua perangkat admin lain di **Kelola admin**. Paling banyak 10 perangkat per admin (yang tertua dihapus). Semua POST wajib token CSRF.
+- **Penguncian:** login lewat cookie ini melewati jalur login yang sama, jadi penguncian per akun dan per IP tetap berlaku.
+- **Audit:** `trust_diberikan`, `trust_dipakai`, `trust_dicabut`.
+- **Konfigurasi:** `ADMIN_TRUST_DAYS` (bawaan 30, 0 = mati dan kotak disembunyikan, maksimal 365).
+- **Risiko:** siapa pun yang memegang profil peramban itu dan tahu kata sandi dapat masuk tanpa 2FA sampai masa berlakunya habis. Jangan dicentang di komputer bersama. Fitur ini menurunkan perlindungan 2FA demi kenyamanan, jadi set `ADMIN_TRUST_DAYS=0` bila kebijakan menuntut 2FA di setiap login. Diuji otomatis di `admin/tests/test_web.py` (`TrustTest`); belum dicoba di peramban sungguhan.
+
 ### 9.2 Percobaan login: per akun, per IP, backoff eksponensial
 
 - Lima kegagalan bebas, lalu kunci 30 detik yang berlipat dua tiap kegagalan berikutnya sampai 15 menit. Berlaku terpisah untuk nama admin dan untuk IP klien (IP asli dari `X-Real-IP` Caddy).

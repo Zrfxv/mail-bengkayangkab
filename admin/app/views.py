@@ -1,4 +1,5 @@
 """Tampilan HTML. Setiap nilai dinamis melewati e() (html.escape)."""
+import time
 from html import escape
 from urllib.parse import quote
 
@@ -58,6 +59,8 @@ def page(title, body, ctx, active="", actions="", center=False):
             '<a href="%s"%s>%s</a>' % (p, ' class="on"' if p == active else "", t)
             for p, t, need in NAV if need == "any" or ctx["role"] == "superadmin")
         menu = '<a href="/password">Kata sandi saya</a><a href="/recovery">Kode pemulihan 2FA</a><a href="/2fa/change">Ganti 2FA saya</a>'
+        if ctx.get("trust_days"):
+            menu += '<a href="/devices">Perangkat tepercaya</a>'
         if ctx["role"] == "superadmin":
             menu += '<a href="/admins">Kelola admin</a>'
         menu += '<form method="post" action="/logout">%s<button type="submit">Keluar</button></form>' % csrf_field(ctx)
@@ -91,14 +94,17 @@ def page(title, body, ctx, active="", actions="", center=False):
 
 def login_page(ctx, error="", need_code=True):
     err = '<div class="flash err" role="alert">%s</div>' % e(error) if error else ""
+    trust_box = ('<label class="check"><input type="checkbox" name="trust" value="1"> Percayai perangkat ini selama %d hari</label>'
+                 '<p class="muted">Jangan dicentang di komputer bersama. Kata sandi tetap selalu diminta.</p>' % ctx["trust_days"]
+                 ) if ctx.get("trust_days") else ""
     body = ('%s<form method="post" action="/login" class="card narrow" autocomplete="off">%s'
             '<label>Nama admin<input name="username" required maxlength="64" autocapitalize="none" autofocus></label>'
             '<label>Kata sandi<input name="password" type="password" required maxlength="256" autocomplete="current-password"></label>'
             '<label>Kode 2FA (6 digit) atau kode pemulihan<input name="code" maxlength="16" autocomplete="one-time-code"></label>'
-            '<details class="detail"><summary>Pertama kali masuk?</summary>'
+            '%s<details class="detail"><summary>Pertama kali masuk?</summary>'
             '<label>Token pendaftaran 2FA<input name="token" maxlength="40" autocomplete="off" autocapitalize="characters"></label>'
             '<p class="muted">Token diberikan superadmin (berlaku 24 jam, sekali pakai). Tanpa token, pendaftaran 2FA tidak dapat dimulai.</p></details>'
-            '<button class="btn" type="submit">Masuk</button></form>') % (err, csrf_field(ctx))
+            '<button class="btn" type="submit">Masuk</button></form>') % (err, csrf_field(ctx), trust_box)
     return page("Masuk", body, ctx, center=True)
 
 
@@ -300,11 +306,14 @@ def audit_page(ctx, entries):
 def admins_page(ctx, admins):
     rows = "".join('<tr><td data-label="Admin">%s</td><td data-label="Peran">%s</td><td data-label="2FA">%s</td><td class="act">'
                    '%s<form method="post" action="/admins/reset-totp" data-confirm="Reset 2FA admin ini? Semua sesi dan kode pemulihannya dicabut.">%s<input type="hidden" name="name" value="%s">'
-                   '<button class="btn small ghost" type="submit">Reset 2FA</button></form></td></tr>' % (
+                   '<button class="btn small ghost" type="submit">Reset 2FA</button></form>%s</td></tr>' % (
                        e(n), e(r), "aktif" if en else "belum", (
                            '<form method="post" action="/admins/enroll-token">%s<input type="hidden" name="name" value="%s">'
                            '<button class="btn small" type="submit">Buat token 2FA</button></form> ' % (csrf_field(ctx), e(n))) if not en else "",
-                       csrf_field(ctx), e(n)) for n, r, en in admins)
+                       csrf_field(ctx), e(n),
+                       (' <form method="post" action="/admins/revoke-devices" data-confirm="Cabut semua perangkat tepercaya admin ini?">%s'
+                        '<input type="hidden" name="name" value="%s"><button class="btn small ghost" type="submit">Cabut perangkat tepercaya</button></form>'
+                        % (csrf_field(ctx), e(n))) if ctx.get("trust_days") else "") for n, r, en in admins)
     body = '<table class="tbl"><thead><tr><th>Admin</th><th>Peran</th><th>2FA</th><th></th></tr></thead><tbody>%s</tbody></table>' % rows
     return page("Admin panel", body, ctx, "", actions='<a class="btn" href="/admins/new">+ Tambah admin</a>')
 
@@ -314,6 +323,24 @@ def admin_new_page(ctx):
             '<label>Peran<select name="role"><option value="helpdesk">helpdesk (cari, lihat pemakaian, atur ulang kata sandi)</option><option value="superadmin">superadmin</option></select></label>%s'
             '<button class="btn" type="submit">Buat admin</button> <a class="btn ghost" href="/admins">Batal</a></form>') % (csrf_field(ctx), _pw_fields())
     return page("Tambah admin", body, ctx, "")
+
+
+def devices_page(ctx, devs, current):
+    def when(ts):
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
+    rows = "".join(
+        '<tr><td data-label="Perangkat">%s%s</td><td data-label="Dibuat">%s</td><td data-label="Berlaku sampai">%s</td><td class="act">'
+        '<form method="post" action="/devices/revoke">%s<input type="hidden" name="id" value="%s">'
+        '<button class="btn small ghost" type="submit">Cabut</button></form></td></tr>' % (
+            e(d["label"] or "-"), " <small>(perangkat ini)</small>" if d["id"] == current else "",
+            when(d["created"]), when(d["exp"]), csrf_field(ctx), e(d["id"])) for d in devs)
+    allbtn = ('<form method="post" action="/devices/revoke-all" data-confirm="Cabut semua perangkat tepercaya?">%s'
+              '<button class="btn" type="submit">Cabut semua</button></form>' % csrf_field(ctx)) if devs else ""
+    body = ('<p class="muted">Di perangkat ini kode 2FA tidak diminta saat masuk, tetapi kata sandi tetap diminta. '
+            'Perangkat dicabut otomatis bila kata sandi, 2FA, atau kode pemulihan Anda diganti.</p>'
+            '<table class="tbl"><thead><tr><th>Perangkat</th><th>Dibuat</th><th>Berlaku sampai</th><th></th></tr></thead>'
+            '<tbody>%s</tbody></table>%s') % (rows or '<tr><td colspan="4" class="muted">Belum ada perangkat tepercaya.</td></tr>', allbtn)
+    return page("Perangkat tepercaya", body, ctx, "/devices")
 
 
 def mypassword_page(ctx):

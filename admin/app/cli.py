@@ -6,6 +6,7 @@ import sys
 
 from . import auth
 from .config import Config
+from .trust import TrustStore
 
 
 def _print_token(token, cfg):
@@ -47,6 +48,7 @@ def main(argv=None):
             _print_token(store.create_enroll_token(args.name, cfg.enroll_ttl), cfg)
         else:
             store.reset_totp(args.name)
+            TrustStore(cfg.data_dir, cfg.trust_days).revoke_user(args.name)
             print("2FA %s direset. Rahasia dan kode pemulihan lama tidak berlaku, semua sesinya otomatis berhenti." % args.name)
             _print_token(store.create_enroll_token(args.name, cfg.enroll_ttl), cfg)
     except ValueError as ex:

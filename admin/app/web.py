@@ -12,12 +12,13 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
-from . import auth, sha512crypt, validators, views
+from . import auth, sha512crypt, trust, validators, views
 from .audit import AuditLog
 from .config import Config
 from .fsutil import atomic_write
 from .dms_store import DmsStore, StoreError
 from .lastlogin import LastLogin
+from .trust import TrustStore
 from .usage import Usage
 
 CSP = ("default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; "
@@ -222,6 +223,8 @@ class App:
         self._alert_last = {}      # (ip, aksi) -> waktu catat terakhir, agar banjir percobaan tidak memenuhi audit
         self._fail_window = (0, 0)  # (menit, jumlah baris login_gagal) per menit
         self.cookie = "__Host-sid" if cfg.secure_cookie else "sid"
+        self.trust = TrustStore(cfg.data_dir, cfg.trust_days)
+        self.trust_cookie = "__Host-trust" if cfg.secure_cookie else "trust"
 
     # ---- pemeliharaan ----------------------------------------------
     def _prune_audit(self):
@@ -274,7 +277,7 @@ class App:
         if sess is None:
             sess = self.sessions.create()
             new_cookie = sess
-        ctx = {"user": sess.user, "role": sess.role, "csrf": sess.csrf, "flash": []}
+        ctx = {"user": sess.user, "role": sess.role, "csrf": sess.csrf, "flash": [], "trust_days": self.cfg.trust_days}
         entry = ROUTES.get((req.method, req.path))
         if entry is None:
             known = any(p == req.path for (_m, p) in ROUTES)
@@ -291,6 +294,20 @@ class App:
         if self.cfg.secure_cookie:
             v += "; Secure"
         return v + ("; Max-Age=0" if clear else "")
+
+    def trust_cookie_header(self, token, clear=False):
+        """Cookie perangkat tepercaya: __Host- (Secure, Path=/, tanpa Domain), HttpOnly, SameSite=Strict."""
+        v = "%s=%s; Path=/; HttpOnly; SameSite=Strict" % (self.trust_cookie, "" if clear else token)
+        if self.cfg.secure_cookie:
+            v += "; Secure"
+        return v + ("; Max-Age=0" if clear else "; Max-Age=%d" % self.trust.ttl())
+
+    def revoke_trust(self, who, role, ip, user, reason):
+        """Cabut semua perangkat tepercaya `user` dan catat bila ada (tanpa token)."""
+        n = self.trust.revoke_user(user)
+        if n:
+            self.audit.log(who, role, ip, "trust_dicabut", "%s: %d perangkat (%s)" % (user, n, reason))
+        return n
 
     def dispatch(self, req, sess, ctx, name, access):
         if req.method == "POST":
@@ -353,7 +370,10 @@ class App:
             self.alert(req.ip, "login_terkunci", username or "-", "", "ditolak")
             return Response(429, views.login_page(ctx, "Terlalu banyak percobaan. Coba lagi beberapa saat lagi."))
         before = self.lock_user.count(ku)
-        res = self.admins.authenticate(username, password, req.f("code"), req.f("token"))
+        old_trust = req.cookies.get(self.trust_cookie, "")
+        ver = self.admins.trust_version(username)
+        trusted = bool(ver) and self.trust.valid(old_trust, username, ver[0], ver[1])
+        res = self.admins.authenticate(username, password, req.f("code"), req.f("token"), trusted=trusted)
         if res is None:
             wait = max(self.lock_user.fail(ku), self.lock_ip.fail(ki))
             self.log_failed_login(req, username)
@@ -366,13 +386,23 @@ class App:
         state, role = res
         new = self.sessions.create(username, role, enroll=(state == "enroll"))
         new.gen = self.admins.generation(username) or 0
-        self.audit.log(username, role, req.ip, "login", "", {"ok": "ok", "enroll": "perlu_2fa", "recovery": "kode_pemulihan"}[state])
+        self.audit.log(username, role, req.ip, "login", "", {"ok": "ok", "enroll": "perlu_2fa", "recovery": "kode_pemulihan",
+                                                                          "trusted": "perangkat_tepercaya"}[state])
+        extra = []
+        if state == "trusted":
+            self.audit.log(username, role, req.ip, "trust_dipakai", self.trust.id_of(old_trust))
+        elif state in ("ok", "recovery") and req.f("trust") == "1" and self.trust.enabled:
+            ver = self.admins.trust_version(username)
+            tok = self.trust.grant(username, trust.device_label(req.headers.get("User-Agent", "")), ver[0], ver[1],
+                                   replace_token=old_trust)
+            extra.append(("Set-Cookie", self.trust_cookie_header(tok)))
+            self.audit.log(username, role, req.ip, "trust_diberikan", "%s, %d hari" % (self.trust.id_of(tok), self.cfg.trust_days))
         if before >= 3:
             self.audit.log(username, role, req.ip, "login_ok_setelah_gagal", "%d gagal sebelumnya" % before, "waspada")
         if state == "recovery":
             new.flash.append(("err", "Anda masuk dengan kode pemulihan (sisa %d). Buat ulang kode di menu Kode pemulihan 2FA bila perlu."
                               % self.admins.recovery_left(username), None))
-        return redirect("/enroll" if state == "enroll" else "/", [("Set-Cookie", self.cookie_header(new.sid))])
+        return redirect("/enroll" if state == "enroll" else "/", [("Set-Cookie", self.cookie_header(new.sid))] + extra)
 
     def log_failed_login(self, req, username):
         """Baris audit login_gagal (dicocokkan fail2ban) plus baris ke stderr kontainer. Dibatasi per menit."""
@@ -456,6 +486,7 @@ class App:
             return self.back(sess, req, "err", "Kode salah.", to="/2fa/change/confirm")
         sess.change = False
         sess.gen = self.admins.generation(sess.user)
+        self.revoke_trust(sess.user, sess.role, req.ip, sess.user, "ganti 2FA")
         self.log(sess, req, "ganti_2fa", "", "selesai")
         return Response(200, views.recovery_page(ctx, codes, first=True))
 
@@ -481,6 +512,7 @@ class App:
         except ValueError as ex:
             return self.back(sess, req, "err", str(ex), to="/recovery")
         self.log(sess, req, "buat_ulang_kode_pemulihan")
+        self.revoke_trust(sess.user, sess.role, req.ip, sess.user, "kode pemulihan dibuat ulang")
         return Response(200, views.recovery_page(ctx, codes))
 
     # ---- ringkasan dan akun ---------------------------------------
@@ -768,8 +800,37 @@ class App:
             return self.back(sess, req, "err", str(ex), to="/admins")
         self.sessions.destroy_user(name)
         self.log(sess, req, "reset_2fa", name)
+        self.revoke_trust(sess.user, sess.role, req.ip, name, "reset 2FA")
         return self.back(sess, req, "ok", "2FA %s direset. Token pendaftaran baru (berlaku %d jam, sekali pakai):" % (name, self.cfg.enroll_ttl // 3600),
                          token, "/admins")
+
+    # ---- perangkat tepercaya --------------------------------------
+    @route("GET", "/devices", "any")
+    def devices_get(self, req, sess, ctx):
+        cur = self.trust.id_of(req.cookies.get(self.trust_cookie, ""))
+        return Response(200, views.devices_page(ctx, self.trust.list(sess.user), cur))
+
+    @route("POST", "/devices/revoke", "any")
+    def devices_revoke(self, req, sess, ctx):
+        if self.trust.revoke(sess.user, req.f("id")[:16]):
+            self.log(sess, req, "trust_dicabut", "%s: 1 perangkat (dicabut sendiri)" % sess.user)
+            return self.back(sess, req, "ok", "Perangkat dicabut.", to="/devices")
+        return self.back(sess, req, "err", "Perangkat tidak ditemukan.", to="/devices")
+
+    @route("POST", "/devices/revoke-all", "any")
+    def devices_revoke_all(self, req, sess, ctx):
+        n = self.revoke_trust(sess.user, sess.role, req.ip, sess.user, "dicabut sendiri")
+        resp = self.back(sess, req, "ok", "%d perangkat dicabut." % n, to="/devices")
+        resp.headers.append(("Set-Cookie", self.trust_cookie_header("", clear=True)))
+        return resp
+
+    @route("POST", "/admins/revoke-devices", "super")
+    def admins_revoke_devices(self, req, sess, ctx):
+        name = req.f("name").strip().lower()
+        if self.admins.get(name) is None:
+            return self.back(sess, req, "err", "Admin tidak ditemukan.", to="/admins")
+        n = self.revoke_trust(sess.user, sess.role, req.ip, name, "dicabut superadmin")
+        return self.back(sess, req, "ok", "%d perangkat tepercaya %s dicabut." % (n, name), to="/admins")
 
     @route("GET", "/password", "any")
     def mypassword_get(self, req, sess, ctx):
@@ -785,6 +846,7 @@ class App:
             self.log(sess, req, "ganti_password_admin", sess.user, "gagal")
             return self.back(sess, req, "err", str(ex), to="/password")
         self.log(sess, req, "ganti_password_admin", sess.user)
+        self.revoke_trust(sess.user, sess.role, req.ip, sess.user, "kata sandi diganti")
         self.sessions.destroy_user(sess.user)
         return redirect("/login", [("Set-Cookie", self.cookie_header("", clear=True))])
 

@@ -29,6 +29,7 @@ class Config:
     absolute_timeout: int = 28800  # 8 jam sejak login
     enroll_ttl: int = 86400        # masa berlaku token pendaftaran 2FA (24 jam)
     audit_retention_days: int = 365  # 0 = tidak pernah dipangkas
+    trust_days: int = 30           # masa perangkat tepercaya (lewati 2FA); 0 = fitur mati
     max_body: int = 16384
     quota_min_mb: int = 10
     quota_max_mb: int = 102400
@@ -56,4 +57,5 @@ class Config:
         c.absolute_timeout = _num(env, "ADMIN_SESSION_MAX_HOURS", c.absolute_timeout // 3600, 1, 72) * 3600
         c.enroll_ttl = _num(env, "ADMIN_ENROLL_TOKEN_HOURS", c.enroll_ttl // 3600, 1, 168) * 3600
         c.audit_retention_days = _num(env, "AUDIT_RETENTION_DAYS", c.audit_retention_days, 0, 36500)
+        c.trust_days = _num(env, "ADMIN_TRUST_DAYS", c.trust_days, 0, 365)
         return c
