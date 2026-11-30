@@ -19,12 +19,8 @@ REPORT_DST=/usr/local/bin/usage-report
 if [[ -f "$REPORT_SRC" ]]; then
   if install -m 0755 -o root -g root "$REPORT_SRC" "$REPORT_DST" && mkdir -p /var/usage; then
     rm -f /etc/cron.d/usage-report
-    if timeout 120 "$REPORT_DST"; then
-      echo "user-patches: laporan pemakaian pertama ditulis ke /var/usage/usage-report.tsv"
-    else
-      echo "user-patches: laporan pemakaian pertama GAGAL (lihat /var/usage/usage-report.err)" >&2
-    fi
-    setsid bash -c 'while sleep 300; do /usr/local/bin/usage-report || echo "usage-report gagal $(date)" >&2; done' \
+    # Laporan pertama dijalankan di latar agar start Dovecot tidak tertunda pada kotak surel besar
+    setsid bash -c 'timeout 600 /usr/local/bin/usage-report || echo "usage-report awal gagal $(date)" >&2; while sleep 300; do /usr/local/bin/usage-report || echo "usage-report gagal $(date)" >&2; done' \
       </dev/null >/dev/null 2>&1 &
     echo "user-patches: laporan pemakaian diperbarui tiap 5 menit"
   else

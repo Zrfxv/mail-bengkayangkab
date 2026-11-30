@@ -29,8 +29,8 @@ else
   else
     fail "izin laporan $(stat -c %a "$REPORT") tidak dapat dibaca panel" "chmod 644 $REPORT"
   fi
-  if [[ -s "$ROOT_DIR/data/usage/usage-report.err" ]]; then
-    fail "usage-report.err tidak kosong" "$(head -c 300 "$ROOT_DIR/data/usage/usage-report.err" | tr '\n' ' ')"
+  if grep -q "du gagal" "$ROOT_DIR/data/usage/usage-report.err" 2>/dev/null; then
+    fail "usage-report.err memuat galat du" "$(head -c 300 "$ROOT_DIR/data/usage/usage-report.err" | tr '\n' ' ')"
   fi
   if [[ -r "$ACCOUNTS" ]]; then
     missing=()

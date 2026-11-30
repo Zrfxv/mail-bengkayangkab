@@ -125,12 +125,14 @@ class Lockout:
     dilupakan setelah DECAY detik tanpa kegagalan baru."""
     FREE = 5
     DECAY = 24 * 3600
-    MAX_ENTRIES = 5000
+    MAX_ENTRIES = 2000
+    SAVE_EVERY = 5
 
     def __init__(self, clock=time.time, path=None):
         self.clock = clock
         self.path = path
         self._d = {}
+        self._saved = 0.0
         self._lock = threading.Lock()
         if path:
             try:
@@ -167,19 +169,23 @@ class Lockout:
         with self._lock:
             now = self.clock()
             if len(self._d) > self.MAX_ENTRIES:
-                for k in [k for k, v in self._d.items() if v[1] < now and now - v[2] > 3600]:
+                # Hanya entri yang tidak sedang mengunci boleh dibuang (yang tertua lebih dulu).
+                idle = sorted(((k, v) for k, v in self._d.items() if v[1] <= now), key=lambda kv: kv[1][2])
+                for k, _ in idle[:max(len(idle) // 2, len(self._d) - self.MAX_ENTRIES)]:
                     del self._d[k]
-                if len(self._d) > self.MAX_ENTRIES:  # tetap penuh: buang yang paling lama tidak aktif
-                    for k, _ in sorted(self._d.items(), key=lambda kv: kv[1][2])[:len(self._d) - self.MAX_ENTRIES // 2]:
-                        del self._d[k]
             k = self._k(key)
+            if k not in self._d and len(self._d) > self.MAX_ENTRIES * 2:
+                return 0  # tabel penuh oleh kunci aktif: jangan tumbuh tanpa batas
             n, _until, last = self._d.get(k, (0, 0, 0))
             if now - last > self.DECAY:
                 n = 0
             n += 1
             wait = min(900, 30 * 2 ** (n - self.FREE)) if n >= self.FREE else 0
             self._d[k] = (n, now + wait if wait else 0, now)
-            self._save()
+            # Kunci baru ditulis segera; kegagalan biasa paling sering tiap SAVE_EVERY detik
+            if wait or now - self._saved >= self.SAVE_EVERY:
+                self._save()
+                self._saved = now
             return wait
 
     def success(self, key):
@@ -406,13 +412,17 @@ class App:
 
     @route("POST", "/recovery", "any")
     def recovery_post(self, req, sess, ctx):
-        ku = "u:" + sess.user
-        if self.lock_user.remaining(ku) > 0:
+        # Kunci terpisah dari login: sesi curian tidak dapat mengunci admin dari halaman masuk
+        ku, ki = "r:" + sess.user, "r:" + req.ip
+        if self.lock_user.remaining(ku) > 0 or self.lock_ip.remaining(ki) > 0:
             return self.back(sess, req, "err", "Terlalu banyak percobaan. Coba lagi beberapa saat lagi.", to="/recovery")
         if not self.admins.verify_password(sess.user, req.f("password")[:256]):
             self.lock_user.fail(ku)
+            self.lock_ip.fail(ki)
             self.log(sess, req, "buat_ulang_kode_pemulihan", "", "gagal")
             return self.back(sess, req, "err", "Kata sandi salah.", to="/recovery")
+        self.lock_user.success(ku)
+        self.lock_ip.success(ki)
         try:
             codes = self.admins.regenerate_recovery(sess.user)
         except ValueError as ex:

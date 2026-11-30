@@ -255,7 +255,7 @@ services:
       ADMIN_ALLOW: ${ADMIN_ALLOW:-0.0.0.0/0 ::/0}
       # Lapisan basic auth opsional untuk host panel: aktif hanya bila ADMIN_BASIC_HASH terisi
       ADMIN_BASIC_USER: ${ADMIN_BASIC_USER:-admin}
-      ADMIN_BASIC_HASH: ${ADMIN_BASIC_HASH:-}
+      ADMIN_BASIC_HASH: ${ADMIN_BASIC_HASH:-nonaktif}
     volumes:
       - ./config/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./config/caddy/mta-sts.txt:/srv/mta-sts/mta-sts.txt:ro

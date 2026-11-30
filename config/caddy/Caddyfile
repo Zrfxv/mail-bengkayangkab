@@ -111,9 +111,10 @@ Disallow: /
 
 	# Lapisan kedua (opsional): HTTP basic auth sebelum halaman login panel.
 	# Aktif hanya bila ADMIN_BASIC_HASH di .env terisi (hash bcrypt dari scripts/admin-basic-auth.sh).
-	# Bila kosong, matcher tidak cocok dan nilai bawaan di bawah (hash bcrypt dari sandi acak yang
-	# dibuang, hanya agar Caddyfile valid) tidak pernah dipakai.
-	@basic_on expression "{$ADMIN_BASIC_HASH:}" != ""
+	# Docker Compose selalu menyetel variabel ini, dan {$VAR:bawaan} Caddy hanya berlaku bila variabel TIDAK
+	# disetel. Karena itu compose memberi bawaan "nonaktif" (bukan kosong; kosong membuat basic_auth gagal
+	# dimuat). "nonaktif" dan tak disetel sama-sama berarti mati: matcher tidak cocok.
+	@basic_on expression "{$ADMIN_BASIC_HASH:nonaktif}" != "nonaktif" && "{$ADMIN_BASIC_HASH:nonaktif}" != ""
 	basic_auth @basic_on {
 		{$ADMIN_BASIC_USER:admin} {$ADMIN_BASIC_HASH:$2a$14$5GbxkA9ZkpkdJ.0OpAZML.6g4135ixLS.CUb5IqOnCSFWuokwhjmG}
 	}

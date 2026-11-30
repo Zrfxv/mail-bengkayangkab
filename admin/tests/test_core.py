@@ -545,6 +545,32 @@ class PersistentLockoutTest(TmpCase):
         self.assertEqual(w, 900)
 
 
+class LockoutHardeningTest(TmpCase):
+    def test_active_locks_survive_flood(self):
+        now = [1000.0]
+        lk = Lockout(lambda: now[0], os.path.join(self.data, "lk.json"))
+        lk.MAX_ENTRIES = 50
+        for _ in range(6):
+            lk.fail("u:target")
+        self.assertGreater(lk.remaining("u:target"), 0)
+        for i in range(500):
+            lk.fail("u:rand%d" % i)
+        self.assertGreater(lk.remaining("u:target"), 0)
+        self.assertLessEqual(len(lk._d), lk.MAX_ENTRIES * 2 + 1)
+
+    def test_plain_failures_are_debounced_but_locks_saved(self):
+        path = os.path.join(self.data, "lk.json")
+        now = [1000.0]
+        lk = Lockout(lambda: now[0], path)
+        lk.fail("u:a")
+        mtime_data = rd(path)
+        lk.fail("u:b")                      # dalam jendela SAVE_EVERY: belum ditulis
+        self.assertEqual(rd(path), mtime_data)
+        for _ in range(5):
+            lk.fail("u:c")                  # kunci berlaku: ditulis segera
+        self.assertGreater(Lockout(lambda: now[0], path).remaining("u:c"), 0)
+
+
 class AuditPruneTest(TmpCase):
     def put(self, a, path, days_ago, action):
         ts = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - days_ago * 86400))

@@ -22,7 +22,7 @@ for d in "$BASE"/*/*/; do
   [[ -d "$d" ]] || continue
   rel="${d#"$BASE"/}"; rel="${rel%/}"
   [[ "$rel" =~ ^[A-Za-z0-9.-]+/[A-Za-z0-9._%+-]+$ ]] || continue
-  size="$(du -sb "$d" | cut -f1)"
+  size="$(du -sb "$d" 2>/dev/null | cut -f1)"  # galat du (berkas hilang saat dipindai) wajar di Maildir hidup
   if [[ "$size" =~ ^[0-9]+$ ]]; then
     printf '%s\t%s\n' "$rel" "$size" >>"$TMP"
     seen["$rel"]=1

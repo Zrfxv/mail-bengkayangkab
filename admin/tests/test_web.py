@@ -522,6 +522,18 @@ class WebTest(unittest.TestCase):
         c3.req("GET", "/login")
         self.assertEqual(c3.post("/login", username="budi", password=SUPER_PW, code=codes[1])[0], 401)
 
+    def test_recovery_failures_do_not_lock_login(self):
+        self.login("budi", SUPER_PW)
+        c = self.client()
+        c.req("GET", "/login")
+        c.post("/login", username="budi", password=SUPER_PW, code=self.last_recovery[0])
+        for _ in range(8):
+            c.req("GET", "/recovery")
+            c.post("/recovery", password="salah-salah")
+        c2 = self.client()
+        c2.req("GET", "/login")
+        self.assertEqual(c2.post("/login", username="budi", password=SUPER_PW, code=self.last_recovery[1])[0], 303)
+
     def test_superadmin_issues_token_and_reset_returns_token(self):
         c = self.login("budi", SUPER_PW)
         c.req("GET", "/admins")
