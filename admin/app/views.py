@@ -2,6 +2,8 @@
 from html import escape
 from urllib.parse import quote
 
+from . import qr
+
 
 def e(v):
     return escape(str(v), quote=True)
@@ -55,7 +57,7 @@ def page(title, body, ctx, active="", actions="", center=False):
         links = "".join(
             '<a href="%s"%s>%s</a>' % (p, ' class="on"' if p == active else "", t)
             for p, t, need in NAV if need == "any" or ctx["role"] == "superadmin")
-        menu = '<a href="/password">Kata sandi saya</a><a href="/recovery">Kode pemulihan 2FA</a>'
+        menu = '<a href="/password">Kata sandi saya</a><a href="/recovery">Kode pemulihan 2FA</a><a href="/2fa/change">Ganti 2FA saya</a>'
         if ctx["role"] == "superadmin":
             menu += '<a href="/admins">Kelola admin</a>'
         menu += '<form method="post" action="/logout">%s<button type="submit">Keluar</button></form>' % csrf_field(ctx)
@@ -100,14 +102,28 @@ def login_page(ctx, error="", need_code=True):
     return page("Masuk", body, ctx, center=True)
 
 
-def enroll_page(ctx, secret, uri):
-    body = ('<div class="card narrow"><p>Daftarkan autentikator (Google Authenticator, Aegis, FreeOTP, dan sejenisnya) '
-            'dengan memasukkan kunci ini secara manual, jenis berbasis waktu:</p>'
-            '<p><code class="secret">%s</code></p><p class="muted">URI: <code class="wrap-any">%s</code></p>'
-            '<form method="post" action="/enroll">%s<label>Kode 6 digit dari aplikasi<input name="code" inputmode="numeric" '
+def enroll_page(ctx, secret, uri, action="/enroll"):
+    body = ('<div class="card narrow"><p>Buka aplikasi autentikator (Google Authenticator, Aegis, FreeOTP, dan sejenisnya), '
+            'pilih tambah akun, lalu <strong>pindai kode QR</strong> ini:</p>'
+            '<div class="qr">%s</div>'
+            '<details><summary>Tidak bisa memindai? Masukkan kunci secara manual</summary>'
+            '<p>Jenis berbasis waktu (TOTP), kunci:</p><p><code class="secret">%s</code></p>'
+            '<p class="muted">URI: <code class="wrap-any">%s</code></p></details>'
+            '<form method="post" action="%s">%s<label>Kode 6 digit dari aplikasi<input name="code" inputmode="numeric" '
             'maxlength="8" required autofocus autocomplete="one-time-code"></label>'
-            '<button class="btn" type="submit">Konfirmasi</button></form></div>') % (e(secret), e(uri), csrf_field(ctx))
+            '<button class="btn" type="submit">Konfirmasi</button></form></div>') % (
+                qr.svg_for(uri, "M", "Kode QR untuk mendaftarkan 2FA"), e(secret), e(uri), e(action), csrf_field(ctx))
     return page("Daftarkan 2FA", body, ctx, center=True)
+
+
+def change2fa_page(ctx):
+    body = ('<form method="post" action="/2fa/change" class="card narrow" autocomplete="off">%s'
+            '<p>Ganti perangkat autentikator. 2FA lama tetap berlaku sampai kode dari perangkat baru Anda terkonfirmasi. '
+            'Setelah itu kode pemulihan lama diganti 10 kode baru dan sesi Anda di perangkat lain berakhir.</p>'
+            '<label>Kata sandi<input name="password" type="password" required maxlength="256" autocomplete="current-password"></label>'
+            '<label>Kode 2FA saat ini (atau kode pemulihan)<input name="code" required maxlength="32" autocomplete="one-time-code"></label>'
+            '<button class="btn" type="submit">Lanjut ke perangkat baru</button></form>') % csrf_field(ctx)
+    return page("Ganti 2FA saya", body, ctx, "/2fa/change")
 
 
 def recovery_page(ctx, codes, first=False):

@@ -679,6 +679,203 @@ class WebTest(unittest.TestCase):
         self.assertIn('"audit_pangkas"', text)
 
 
+    # ---- QR dan ganti/reset 2FA -------------------------------------
+    def test_enroll_page_has_qr_and_text_fallback_no_store(self):
+        token = self.app.admins.create_enroll_token("sari")
+        c = self.client()
+        c.req("GET", "/login")
+        c.post("/login", username="sari", password=HELP_PW, code="", token=token)
+        st, h, body = c.req("GET", "/enroll")
+        secret = self.app.admins.get("sari")["totp"]
+        self.assertIn("<svg", body)
+        self.assertIn('class="qr"', body)
+        self.assertIn(secret, body)                       # teks cadangan tetap ada
+        self.assertIn("otpauth://totp/", body)
+        self.assertEqual(h["cache-control"], "no-store")
+        self.assertNotIn("img-src data:", h["content-security-policy"])
+        self.assertNotIn("<script>", body)                # tidak ada skrip inline (CSP)
+        self.assertNotIn("<img src=\"data:", body)
+        self.assertNotIn(secret, self.audit_text())
+
+    def test_qr_in_page_decodes_to_uri(self):
+        sys.path.insert(0, os.path.dirname(__file__))
+        import test_qr
+        from app import qr
+        uri = auth.otpauth_uri("sari", self.app.admins.get("sari")["totp"])
+        m = qr.make_matrix(uri, "M")
+        self.assertEqual(test_qr.decode(m)[0], uri)
+
+    def change_start(self, c, name, pw, code):
+        c.req("GET", "/2fa/change")
+        return c.post("/2fa/change", password=pw, code=code)
+
+    def test_self_change_2fa_flow_and_old_secret_dies(self):
+        c = self.login("sari", HELP_PW)
+        old = self.app.admins.get("sari")["totp"]
+        old_codes = self.last_recovery
+        # kata sandi salah atau kode salah: ditolak, tidak ada rahasia baru
+        st, h, _ = self.change_start(c, "sari", "salah-salah-1", auth.totp_now(old, time.time() + 30))
+        self.assertEqual(h["location"], "/2fa/change")
+        st, h, _ = c.post("/2fa/change", password=HELP_PW, code="000000")
+        self.assertEqual(h["location"], "/2fa/change")
+        self.assertIsNone(self.app.admins.pending_secret("sari"))
+        self.assertEqual(c.req("GET", "/2fa/change/confirm")[1]["location"], "/2fa/change")
+        # benar
+        st, h, _ = c.post("/2fa/change", password=HELP_PW, code=auth.totp_now(old, time.time() + 30))
+        self.assertEqual((st, h["location"]), (303, "/2fa/change/confirm"))
+        st, h, body = c.req("GET", "/2fa/change/confirm")
+        new = self.app.admins.pending_secret("sari")
+        self.assertIn("<svg", body)
+        self.assertIn(new, body)
+        self.assertEqual(h["cache-control"], "no-store")
+        # sebelum konfirmasi, 2FA lama masih berlaku
+        self.assertEqual(self.app.admins.get("sari")["totp"], old)
+        # kode baru salah
+        self.assertEqual(c.post("/2fa/change/confirm", code="000000")[0], 303)
+        self.assertEqual(self.app.admins.get("sari")["totp"], old)
+        # sesi lain milik sari
+        other = self.client()
+        other.req("GET", "/login")
+        self.assertEqual(other.post("/login", username="sari", password=HELP_PW, code=old_codes[1])[0], 303)
+        self.assertEqual(other.req("GET", "/accounts")[0], 200)
+        st, _, body = c.post("/2fa/change/confirm", code=auth.totp_now(new))
+        self.assertEqual(st, 200)
+        codes = re.findall(r'<code class="secret">([A-Z0-9]{5}-[A-Z0-9]{5})</code>', body)
+        self.assertEqual(len(codes), 10)
+        self.assertEqual(self.app.admins.get("sari")["totp"], new)
+        self.assertEqual(c.req("GET", "/accounts")[0], 200)                       # sesi ini tetap
+        self.assertEqual(other.req("GET", "/accounts")[1]["location"], "/login")  # sesi lain dicabut
+        # rahasia lama dan kode pemulihan lama tidak berlaku
+        for code in (auth.totp_now(old, time.time() + 30), auth.totp_now(old), old_codes[0]):
+            d = self.client()
+            d.req("GET", "/login")
+            self.assertEqual(d.post("/login", username="sari", password=HELP_PW, code=code)[0], 401)
+        d = self.client()
+        d.req("GET", "/login")
+        self.assertEqual(d.post("/login", username="sari", password=HELP_PW, code=auth.totp_now(new, time.time() + 30))[0], 303)
+        log = self.audit_text()
+        self.assertIn("ganti_2fa", log)
+        for secret in (old, new, codes[0]):
+            self.assertNotIn(secret, log)
+
+    def test_self_change_accepts_recovery_code_once(self):
+        c = self.login("sari", HELP_PW)
+        rc = self.last_recovery[0]
+        st, h, _ = self.change_start(c, "sari", HELP_PW, rc)
+        self.assertEqual(h["location"], "/2fa/change/confirm")
+        st, h, _ = c.post("/2fa/change", password=HELP_PW, code=rc)       # sudah terpakai
+        self.assertEqual(h["location"], "/2fa/change")
+
+    def test_abandoned_change_keeps_old_2fa(self):
+        c = self.login("sari", HELP_PW)
+        old = self.app.admins.get("sari")["totp"]
+        self.change_start(c, "sari", HELP_PW, self.last_recovery[0])
+        self.assertIsNotNone(self.app.admins.pending_secret("sari"))
+        d = self.client()
+        d.req("GET", "/login")
+        self.assertEqual(d.post("/login", username="sari", password=HELP_PW, code=auth.totp_now(old, time.time() + 30))[0], 303)
+
+    def test_new_pages_csrf_and_login_required(self):
+        c = self.login("sari", HELP_PW)
+        for path in ("/2fa/change", "/2fa/change/confirm", "/recovery", "/admins/reset-totp"):
+            st, _, _ = c.req("POST", path, {"csrf": "salah", "password": HELP_PW, "code": "1", "name": "budi"})
+            self.assertEqual(st, 403, path)
+        self.assertIsNone(self.app.admins.pending_secret("sari"))
+        anon = self.client()
+        anon.req("GET", "/login")
+        for path in ("/2fa/change", "/2fa/change/confirm"):
+            self.assertEqual(anon.req("GET", path)[1]["location"], "/login")
+            self.assertEqual(anon.post(path, code="1", password="x")[1]["location"], "/login")
+        self.assertIn("/2fa/change", c.req("GET", "/")[2])      # menu pengguna
+
+    def test_change_2fa_lockout_is_separate_from_login(self):
+        c = self.login("sari", HELP_PW)
+        for _ in range(8):
+            c.req("GET", "/2fa/change")
+            c.post("/2fa/change", password="salah-salah", code="000000")
+        d = self.client()
+        d.req("GET", "/login")
+        self.assertEqual(d.post("/login", username="sari", password=HELP_PW, code=self.last_recovery[1])[0], 303)
+
+    def test_superadmin_reset_2fa_full(self):
+        sari = self.login("sari", HELP_PW)
+        old = self.app.admins.get("sari")["totp"]
+        old_codes = self.last_recovery
+        budi = self.login("budi", SUPER_PW)
+        budi.req("GET", "/admins")
+        self.assertIn("Reset 2FA", budi.req("GET", "/admins")[2])
+        st, h, _ = budi.post("/admins/reset-totp", name="sari")
+        body = budi.follow((st, h, ""))[2]
+        m = re.search(r'<code id="gp" class="secret">([A-Z0-9]{4}(?:-[A-Z0-9]{4}){4})</code>', body)
+        self.assertIsNotNone(m)
+        rec = self.app.admins.get("sari")
+        self.assertNotEqual(rec["totp"], old)
+        self.assertFalse(rec["enrolled"])
+        self.assertEqual(rec["recovery"], [])
+        self.assertEqual(sari.req("GET", "/accounts")[1]["location"], "/login")     # sesi dicabut
+        # rahasia lama dan kode pemulihan lama tidak dapat masuk
+        for code in (auth.totp_now(old, time.time() + 30), old_codes[0]):
+            d = self.client()
+            d.req("GET", "/login")
+            self.assertEqual(d.post("/login", username="sari", password=HELP_PW, code=code)[0], 401)
+        # token baru mendaftarkan perangkat baru dengan QR
+        d = self.client()
+        d.req("GET", "/login")
+        self.assertEqual(d.post("/login", username="sari", password=HELP_PW, code="", token=m.group(1))[1]["location"], "/enroll")
+        body = d.req("GET", "/enroll")[2]
+        self.assertIn("<svg", body)
+        self.assertEqual(d.post("/enroll", code=auth.totp_now(self.app.admins.get("sari")["totp"]))[0], 200)
+        log = self.audit_text()
+        self.assertIn("reset_2fa", log)
+        self.assertNotIn(m.group(1), log)
+
+    def test_reset_2fa_authorization_csrf_and_self(self):
+        sari = self.login("sari", HELP_PW)
+        budi = self.login("budi", SUPER_PW)
+        before = self.app.admins.get("budi")["totp"]
+        self.assertEqual(sari.post("/admins/reset-totp", name="budi")[0], 403)      # helpdesk tidak boleh
+        self.assertEqual(sari.req("GET", "/admins")[0], 403)
+        self.assertEqual(self.app.admins.get("budi")["totp"], before)
+        self.assertEqual(budi.req("POST", "/admins/reset-totp", {"name": "sari", "csrf": "salah"})[0], 403)
+        self.assertTrue(self.app.admins.get("sari")["enrolled"])
+        # superadmin tidak mereset dirinya sendiri lewat Kelola admin
+        st, h, _ = budi.post("/admins/reset-totp", name="budi")
+        self.assertEqual(h["location"], "/admins")
+        self.assertEqual(self.app.admins.get("budi")["totp"], before)
+        self.assertEqual(budi.post("/admins/reset-totp", name="tidakada")[0], 303)
+
+    def test_reset_by_cli_revokes_running_sessions_and_old_secret(self):
+        import contextlib
+        import io
+        from app import cli
+        sari = self.login("sari", HELP_PW)
+        old = self.app.admins.get("sari")["totp"]
+        os.environ["ADMIN_DATA_DIR"] = self.cfg.data_dir
+        self.addCleanup(os.environ.pop, "ADMIN_DATA_DIR", None)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["reset-2fa", "sari"]), 0)
+        self.assertRegex(out.getvalue(), r"[A-Z0-9]{4}(-[A-Z0-9]{4}){4}")
+        self.assertEqual(sari.req("GET", "/accounts")[1]["location"], "/login")   # tanpa restart server
+        self.assertNotEqual(self.app.admins.get("sari")["totp"], old)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(["reset-2fa", "tidakada"]), 1)
+
+    def test_regenerate_recovery_needs_password_and_csrf(self):
+        c = self.login("sari", HELP_PW)
+        old = self.last_recovery
+        c.req("GET", "/recovery")
+        self.assertEqual(c.req("POST", "/recovery", {"password": HELP_PW, "csrf": "salah"})[0], 403)
+        c.post("/recovery", password="salah-salah")
+        self.assertEqual(self.app.admins.recovery_left("sari"), 10)
+        self.assertEqual(c.post("/recovery", password=HELP_PW)[0], 200)
+        d = self.client()
+        d.req("GET", "/login")
+        self.assertEqual(d.post("/login", username="sari", password=HELP_PW, code=old[0])[0], 401)
+
+
+
+
 class CliTest(unittest.TestCase):
     def test_cli_create_from_stdin(self):
         import io
@@ -702,6 +899,7 @@ class CliTest(unittest.TestCase):
         self.assertRegex(out.getvalue(), r"[A-Z0-9]{4}(-[A-Z0-9]{4}){4}")
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(cli.main(["reset-admin-totp", "budi"]), 0)
+
 
 
 if __name__ == "__main__":

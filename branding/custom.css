@@ -391,21 +391,46 @@ html:root #layout > div > .footer { background: transparent !important; border-t
 .menu.toolbar a.disabled { opacity: .45; }
 .menu.toolbar .spacer { opacity: .5; }
 
-/* Kotak cari berbentuk pil */
+/* Kotak cari berbentuk pil.
+   Markup Elastic 1.7.7: div.searchbar.menu > form(input#mailsearchform) + a.search + a.reset + a.options;
+   skrip menyisipkan a.unread (ikon amplop) tepat sebelum a.options. Semua anak dibuat item flex
+   dengan lebar tetap, sehingga ikon kaca pembesar, isian, dan tombol kanan tidak saling menimpa. */
 .searchbar {
-  height: 44px; min-height: 44px; line-height: 44px; margin: 10px 12px; flex: none;
-  border: 0; border-radius: 24px; background: var(--search-bg);
+  display: flex; align-items: center; gap: 2px; box-sizing: border-box;
+  height: 44px; min-height: 44px; line-height: 44px; margin: 10px 12px; padding: 0 6px 0 0; flex: none;
+  border: 0; border-radius: 22px; background: var(--search-bg); overflow: hidden;
 }
 .searchbar:hover { box-shadow: 0 1px 3px rgba(0, 0, 0, .15); }
 .searchbar:focus-within { background: var(--surface); box-shadow: 0 0 0 2px var(--brand), var(--shadow); }
-.searchbar form:before { height: 44px; margin-left: 16px; color: var(--muted); }
-.searchbar input, .searchbar input:focus, .searchbar input:focus-visible {
-  outline: 0 !important; box-shadow: none !important; border: 0 !important; color: var(--text); font-size: 1rem;
+.searchbar form { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; height: 44px; margin: 0; }
+.searchbar form:before {
+  flex: none; width: 40px; height: 44px; line-height: 44px; margin: 0 0 0 6px; text-align: center; color: var(--muted);
 }
-.searchbar a { color: var(--muted); }
-.searchbar a:before { height: 44px; }
-.searchbar a.selected { color: var(--brand); }
-.searchoptions { margin: 0 12px; border-radius: var(--radius); }
+.searchbar input, .searchbar input:focus, .searchbar input:focus-visible {
+  flex: 1 1 auto; width: auto; min-width: 0; height: 44px; margin: 0; padding: 0 8px 0 0 !important;
+  border: 0 !important; border-radius: 0 !important; outline: 0 !important; box-shadow: none !important;
+  background: transparent !important; color: var(--text); font-size: 1rem; line-height: normal; text-align: left;
+  text-overflow: ellipsis;
+}
+.searchbar input::placeholder { color: var(--muted); opacity: 1; }
+.searchbar a.button {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+  width: 36px; height: 36px; min-width: 0; min-height: 0; margin: 0; padding: 0; border-radius: 50%;
+  line-height: 1; color: var(--muted); background: transparent; float: none; position: static;
+}
+.searchbar a.button:before { width: auto; height: auto; margin: 0; line-height: 1; font-size: 1.1rem; }
+.searchbar a.button.reset:before { font-size: 1rem; }
+.searchbar a.button:hover, .searchbar a.button:focus { background: var(--hover-bg); color: var(--text); }
+.searchbar a.button:focus-visible { outline: 2px solid var(--brand) !important; outline-offset: -2px !important; }
+.searchbar a.button.search, .searchbar a.button.reset { display: none; }
+.searchbar.active a.button.reset { display: inline-flex; }
+.searchbar a.button.selected { color: var(--brand); }
+.searchoptions {
+  margin: 0 12px 12px; padding-bottom: 4px; border-radius: var(--radius); box-sizing: border-box;
+  max-width: calc(100% - 24px); min-height: 0; overflow-x: hidden; overflow-y: auto;
+}
+.searchoptions .input-group { flex-wrap: nowrap; }
+.searchoptions .custom-select { min-width: 0; }
 
 /* ====================================================================
    Daftar pesan
@@ -479,6 +504,11 @@ html.dark-mode .toolbarmenu {
 }
 html.dark-mode .searchbar { background: var(--search-bg); }
 html.dark-mode .searchbar:focus-within { background: var(--surface); }
+html.dark-mode .searchbar input[type=text], html.dark-mode .searchbar input[type=text]:focus {
+  background-color: transparent !important; border: 0 !important; color: var(--text);
+}
+html.dark-mode .searchbar a.button { color: var(--muted); }
+html.dark-mode .searchbar a.button:hover, html.dark-mode .searchbar a.button:focus { color: var(--text); }
 html.dark-mode .toolbar a, html.dark-mode .header a { color: var(--text); }
 html.dark-mode ::placeholder { color: var(--muted); }
 html.dark-mode #layout-menu #taskmenu a { color: var(--muted); }
@@ -503,6 +533,7 @@ html.dark-mode body.task-login #login-form { border-color: var(--border); }
   }
   html:root #layout > div > .header { border-bottom: 1px solid var(--line); background: var(--surface) !important; }
   .searchbar { margin: 8px 10px; }
+  .searchoptions { margin: 0 10px 10px; max-width: calc(100% - 20px); }
   .floating-action-buttons a.button {
     width: 56px; height: 56px; border-radius: 18px; background: var(--compose-bg); color: var(--compose-text);
     border: 2px solid var(--compose-ring); box-shadow: var(--compose-shadow); opacity: 1; margin: 0 16px 16px 0;

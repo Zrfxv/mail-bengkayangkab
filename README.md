@@ -50,7 +50,7 @@ Server baru dapat disiapkan dan diuji lebih dulu sementara cPanel tetap melayani
 - [Panduan deploy lengkap (Proxmox LXC, Docker, deploy, DNS, backup)](docs/PANDUAN-DEPLOY.md)
 - [Kelayakan 2 GB dan pemilihan stack](docs/KELAYAKAN-2GB.md)
 - [Mengelola akun email (panel web, tambah, ganti password, hapus, kuota, alias, DKIM)](docs/MENGELOLA-AKUN.md)
-- [Memasang panel admin akun email: bootstrap, 2FA, IP allowlist](docs/PANDUAN-DEPLOY.md#17-panel-admin-akun-email)
+- [Memasang panel admin akun email: bootstrap, 2FA (QR), IP allowlist](docs/PANDUAN-DEPLOY.md#17-panel-admin-akun-email)
 - [Menarik surel dari cPanel lama, langkah demi langkah (imapsync)](docs/MIGRASI-IMAPSYNC-LANGKAH.md)
 - [Migrasi dan cutover bertahap, rollback](docs/MIGRASI-CUTOVER.md)
 - [Audit keamanan, risiko sisa, dan verifikasi](docs/KEAMANAN.md)

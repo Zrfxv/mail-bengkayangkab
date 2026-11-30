@@ -294,9 +294,11 @@ Sebelumnya admin yang belum mendaftarkan 2FA mendapat rahasia TOTP setelah memas
 2. Token berlaku 24 jam (`ADMIN_ENROLL_TOKEN_HOURS`) dan hanya sekali pakai. Tombol **Buat token 2FA** (atau `python -m app.cli enroll-token NAMA`) membuat token baru bila habis. **Reset 2FA** membuat token baru sekaligus.
 3. Admin yang belum terdaftar login dengan nama, password, **dan** token. Tanpa token yang sah, jawabannya sama dengan password salah (HTTP 401, pesan yang sama), dan rahasia TOTP tidak pernah dikirim. Rahasia TOTP dibuat ulang saat token dipakai.
 4. Selama belum selesai mendaftar, semua halaman lain dialihkan ke `/enroll`.
-5. Setelah kode 6 digit benar, panel menampilkan **10 kode pemulihan** sekali saja. Kode di-hash, sekali pakai, dan dipakai di kolom kode 2FA saat login bila ponsel hilang. Menu **Kode pemulihan 2FA** (butuh password) membuat ulang kode dan mencabut yang lama. Login dengan kode pemulihan dicatat di audit dan memunculkan peringatan.
+5. Halaman pendaftaran menampilkan **kode QR** untuk dipindai (dibuat di server oleh `admin/app/qr.py`, SVG yang ditanam di HTML sehingga CSP tidak berubah: tanpa skrip inline, tanpa `data:` pada `img-src`, tanpa CDN), dengan kunci teks sebagai cadangan. Rahasia tidak pernah masuk log atau audit dan halaman memakai `Cache-Control: no-store`. Setelah kode 6 digit benar, panel menampilkan **10 kode pemulihan** sekali saja. Kode di-hash, sekali pakai, dan dipakai di kolom kode 2FA saat login bila ponsel hilang. Menu **Kode pemulihan 2FA** (butuh password) membuat ulang kode dan mencabut yang lama. Login dengan kode pemulihan dicatat di audit dan memunculkan peringatan.
 
 Serahkan password awal dan token lewat jalur yang berbeda.
+
+**Reset dan ganti 2FA.** Superadmin dapat mereset 2FA admin lain (rahasia dan kode pemulihan lama dibuang, setiap sesi admin itu dicabut lewat penghitung generasi 2FA di `admins.json`, token baru dibuat, dicatat `reset_2fa`). Admin mengganti 2FA sendiri lewat **Ganti 2FA saya** setelah membuktikan password dan kode TOTP atau kode pemulihan saat ini. Rahasia baru disimpan sebagai tertunda dan baru menggantikan yang lama setelah kode barunya benar, lalu kode pemulihan lama diganti dan sesi lain dicabut. Percobaan salah memakai penguncian terpisah dari login (kunci `r:`), sama seperti buat ulang kode pemulihan. Semua POST wajib token CSRF. Darurat lewat server: `docker compose exec admin python -m app.cli reset-2fa NAMA`, yang juga mencabut sesi berjalan tanpa memulai ulang kontainer.
 
 ### 9.2 Percobaan login: per akun, per IP, backoff eksponensial
 

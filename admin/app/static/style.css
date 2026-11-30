@@ -81,6 +81,10 @@ input:focus, select:focus, .btn:focus-visible, a:focus-visible { outline: 3px so
 code { background: var(--bg); padding: 2px 6px; border-radius: 6px; }
 .secret { font-size: 17px; letter-spacing: .5px; }
 .wrap-any { word-break: break-all; }
+/* Kode QR: latar putih di SVG (zona tenang) agar terbaca di tema terang maupun gelap */
+.qr { display: flex; justify-content: center; margin: 1rem 0; }
+.qr svg { width: 100%; max-width: 240px; height: auto; border-radius: 8px; box-shadow: 0 0 0 1px rgba(128, 128, 128, .35); background: #fff; }
+details summary { cursor: pointer; margin: .5rem 0; }
 .tbl { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
 .tbl th { text-align: left; background: var(--brand); color: var(--on-brand); padding: 10px 12px; font-size: 14px; }
 .tbl td { padding: 9px 12px; border-top: 1px solid var(--border); vertical-align: middle; }

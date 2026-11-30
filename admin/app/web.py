@@ -63,6 +63,8 @@ class Session:
         self.sid = secrets.token_urlsafe(32)
         self.csrf = secrets.token_urlsafe(32)
         self.user, self.role, self.enroll = user, role, enroll
+        self.gen = 0            # generasi 2FA admin saat login; berubah bila 2FA direset
+        self.change = False     # True setelah kata sandi dan kode 2FA saat ini terbukti (ganti 2FA sendiri)
         self.created = self.last = time.monotonic()
         self.flash = []
 
@@ -300,6 +302,9 @@ class App:
         if access != "public":
             if not sess.user:
                 return redirect("/login")
+            if self.admins.generation(sess.user) != sess.gen:   # 2FA direset atau admin dihapus
+                self.sessions.destroy(sess.sid)
+                return redirect("/login", [("Set-Cookie", self.cookie_header("", clear=True))])
             if sess.enroll and name not in ("enroll_get", "enroll_post", "logout"):
                 return redirect("/enroll")
             if access == "super" and sess.role != "superadmin":
@@ -360,6 +365,7 @@ class App:
         self.sessions.destroy(sess.sid)  # rotasi sesi
         state, role = res
         new = self.sessions.create(username, role, enroll=(state == "enroll"))
+        new.gen = self.admins.generation(username) or 0
         self.audit.log(username, role, req.ip, "login", "", {"ok": "ok", "enroll": "perlu_2fa", "recovery": "kode_pemulihan"}[state])
         if before >= 3:
             self.audit.log(username, role, req.ip, "login_ok_setelah_gagal", "%d gagal sebelumnya" % before, "waspada")
@@ -405,6 +411,53 @@ class App:
             return Response(200, views.recovery_page(ctx, codes, first=True))
         self.log(sess, req, "enroll_2fa", "", "gagal")
         return self.back(sess, req, "err", "Kode salah.", to="/enroll")
+
+    # ---- ganti 2FA sendiri ----------------------------------------
+    @route("GET", "/2fa/change", "any")
+    def change2fa_get(self, req, sess, ctx):
+        return Response(200, views.change2fa_page(ctx))
+
+    @route("POST", "/2fa/change", "any")
+    def change2fa_post(self, req, sess, ctx):
+        # Kunci terpisah dari login, sama seperti /recovery
+        ku, ki = "r:" + sess.user, "r:" + req.ip
+        if self.lock_user.remaining(ku) > 0 or self.lock_ip.remaining(ki) > 0:
+            return self.back(sess, req, "err", "Terlalu banyak percobaan. Coba lagi beberapa saat lagi.", to="/2fa/change")
+        if not (self.admins.verify_password(sess.user, req.f("password")[:256])
+                and self.admins.verify_second_factor(sess.user, req.f("code")[:32])):
+            self.lock_user.fail(ku)
+            self.lock_ip.fail(ki)
+            self.log(sess, req, "ganti_2fa", "", "gagal")
+            return self.back(sess, req, "err", "Kata sandi atau kode 2FA salah.", to="/2fa/change")
+        self.lock_user.success(ku)
+        self.lock_ip.success(ki)
+        try:
+            self.admins.start_change(sess.user)
+        except ValueError as ex:
+            return self.back(sess, req, "err", str(ex), to="/2fa/change")
+        sess.change = True
+        self.log(sess, req, "ganti_2fa", "", "mulai")
+        return redirect("/2fa/change/confirm")
+
+    @route("GET", "/2fa/change/confirm", "any")
+    def change2fa_confirm_get(self, req, sess, ctx):
+        secret = self.admins.pending_secret(sess.user) if sess.change else None
+        if not secret:
+            return redirect("/2fa/change")
+        return Response(200, views.enroll_page(ctx, secret, auth.otpauth_uri(sess.user, secret), action="/2fa/change/confirm"))
+
+    @route("POST", "/2fa/change/confirm", "any")
+    def change2fa_confirm_post(self, req, sess, ctx):
+        if not sess.change:
+            return redirect("/2fa/change")
+        codes = self.admins.confirm_change(sess.user, req.f("code"))
+        if not codes:
+            self.log(sess, req, "ganti_2fa", "", "kode_baru_salah")
+            return self.back(sess, req, "err", "Kode salah.", to="/2fa/change/confirm")
+        sess.change = False
+        sess.gen = self.admins.generation(sess.user)
+        self.log(sess, req, "ganti_2fa", "", "selesai")
+        return Response(200, views.recovery_page(ctx, codes, first=True))
 
     @route("GET", "/recovery", "any")
     def recovery_get(self, req, sess, ctx):
@@ -706,6 +759,8 @@ class App:
     @route("POST", "/admins/reset-totp", "super")
     def admins_reset(self, req, sess, ctx):
         name = req.f("name").strip().lower()
+        if name == sess.user:
+            return self.back(sess, req, "err", "Untuk 2FA Anda sendiri pakai menu Ganti 2FA saya.", to="/admins")
         try:
             self.admins.reset_totp(name)
             token = self.admins.create_enroll_token(name, self.cfg.enroll_ttl)
