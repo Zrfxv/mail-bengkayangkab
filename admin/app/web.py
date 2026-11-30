@@ -18,7 +18,8 @@ from . import auth, sha512crypt, trust, validators, views
 from .audit import AuditLog
 from .config import Config
 from .fsutil import atomic_write
-from .dms_store import DmsStore, StoreError
+from .dms_store import DmsStore, StoreError, UNLIMITED, SEND_STATES, RECEIVE_STATES
+from .holdq import HoldQueue, HoldError
 from .lastlogin import LastLogin
 from .trust import TrustStore
 from .usage import Usage
@@ -33,7 +34,7 @@ SEC_HEADERS = [
 ]
 PAGE_SIZE = 25
 STATIC_FILES = {"style.css", "app.js", "theme.js", "logo.png", "favicon.ico"}
-FILTERS = ("all", "off", "near", "full")
+FILTERS = ("all", "off", "near", "full", "limited")
 
 
 class Request:
@@ -222,6 +223,7 @@ class App:
         self._prune_audit()
         self.usage = Usage(cfg.mail_dir, cfg.domain, background=True, report=cfg.usage_report)
         self.last = LastLogin(cfg.mail_log)
+        self.holdq = HoldQueue(cfg.holdq_dir)
         self.sessions = Sessions(cfg.idle_timeout, cfg.absolute_timeout)
         self.lock_user = Lockout(path=os.path.join(cfg.data_dir, "lockout-user.json"))
         self.lock_ip = Lockout(path=os.path.join(cfg.data_dir, "lockout-ip.json"))
@@ -539,13 +541,16 @@ class App:
     # ---- ringkasan dan akun ---------------------------------------
     def rows(self):
         quotas = self.store.quotas()
+        restr = self.store.restrictions()
         last = self.last.get()
         out = []
         for email, disabled in self.store.list_accounts():
             local = email.split("@")[0]
             used = self.usage.user_bytes(local)
             q = quotas.get(email, self.cfg.default_quota_mb)
+            rs = restr.get(email, {})
             out.append({"email": email, "disabled": disabled, "used": used, "quota": q,
+                        "send": rs.get("send", "allow"), "receive": rs.get("receive", "allow"),
                         "pct": views.pct(used, q), "pct_f": views.pct_exact(used, q), "last": last.get(email), "aliases": []})
         return out
 
@@ -581,6 +586,11 @@ class App:
             return "ok"
         return "full" if p >= 100 else "near" if p >= 80 else "ok"
 
+    @staticmethod
+    def is_limited(r):
+        """Terbatas: ada pembatasan kirim/terima, atau login diblokir."""
+        return r["send"] != "allow" or r["receive"] != "allow" or r["disabled"]
+
     @route("GET", "/accounts", "any")
     def accounts(self, req, sess, ctx):
         ctx["warn"] = self.usage_warning()
@@ -595,8 +605,11 @@ class App:
         counts["off"] = sum(1 for r in rows if r["disabled"])
         counts["near"] = sum(1 for r in rows if r["state"] == "near")
         counts["full"] = sum(1 for r in rows if r["state"] == "full")
+        counts["limited"] = sum(1 for r in rows if self.is_limited(r))
         if flt == "off":
             rows = [r for r in rows if r["disabled"]]
+        elif flt == "limited":
+            rows = [r for r in rows if self.is_limited(r)]
         elif flt in ("near", "full"):
             rows = [r for r in rows if r["state"] == flt]
         if sort == "usage":
@@ -658,8 +671,11 @@ class App:
         used = self.usage.user_bytes(email.split("@")[0])
         q = self.store.quota_mb(email)
         dis = dict(self.store.list_accounts()).get(email, False)
+        rs = self.store.get_restrictions(email)
         return Response(200, views.account_page(ctx, {"email": email, "used": used, "quota": q, "pct": views.pct(used, q),
-                                                      "disabled": dis, "last": self.last.get().get(email)}))
+                                                      "disabled": dis, "last": self.last.get().get(email),
+                                                      "send": rs["send"], "receive": rs["receive"],
+                                                      "webmail": self.cfg.webmail_url}))
 
     def pick_password(self, req, username):
         """Kembalikan (kata sandi, tampilkan_sekali). Lempar StoreError bila tidak lolos kebijakan."""
@@ -675,14 +691,26 @@ class App:
     def new_get(self, req, sess, ctx):
         return Response(200, views.new_account_page(ctx, self.cfg.domain, self.cfg.default_quota_mb))
 
-    def parse_quota(self, text):
+    def parse_quota(self, text, unit="mb"):
+        """MB dari isian kuota. unit: mb | gb | unlimited (0 = tanpa batas, Dovecot quota_storage_size 0)."""
+        unit = (unit or "mb").strip().lower()
+        if unit == "unlimited":
+            return UNLIMITED
+        if unit not in ("mb", "gb"):
+            raise StoreError("Satuan kuota harus MB, GB, atau Tanpa batas.")
         try:
-            mb = int(text)
+            n = int((text or "").strip())
         except ValueError:
-            raise StoreError("Kuota harus berupa angka (MB).")
+            raise StoreError("Kuota harus berupa angka bulat (%s)." % unit.upper())
+        mb = n * 1024 if unit == "gb" else n
         if not self.cfg.quota_min_mb <= mb <= self.cfg.quota_max_mb:
-            raise StoreError("Kuota harus antara %d dan %d MB." % (self.cfg.quota_min_mb, self.cfg.quota_max_mb))
+            raise StoreError("Kuota harus antara %d MB dan %d MB (%d GB)." % (
+                self.cfg.quota_min_mb, self.cfg.quota_max_mb, self.cfg.quota_max_mb // 1024))
         return mb
+
+    @staticmethod
+    def quota_text(mb):
+        return "tanpa batas" if mb == UNLIMITED else ("%d GB" % (mb // 1024) if mb % 1024 == 0 else "%d MB" % mb)
 
     @route("POST", "/accounts/new", "super")
     def new_post(self, req, sess, ctx):
@@ -691,7 +719,7 @@ class App:
             if not validators.valid_local(local):
                 raise StoreError("Nama email hanya boleh huruf kecil, angka, titik, garis bawah, dan strip (tanpa @).")
             email = "%s@%s" % (local, self.cfg.domain)
-            mb = self.parse_quota(req.f("quota_mb"))
+            mb = self.parse_quota(req.f("quota_mb"), req.f("quota_unit", "mb"))
             pw, show = self.pick_password(req, local)
             self.store.add_account(email, sha512crypt.hash_password(pw), mb)
         except StoreError as ex:
@@ -718,12 +746,71 @@ class App:
         email = self.need_account(req.f("email"))
         to = "/account?email=" + quote(email)
         try:
-            mb = self.parse_quota(req.f("quota_mb"))
+            mb = self.parse_quota(req.f("quota_mb"), req.f("quota_unit", "mb"))
         except StoreError as ex:
+            self.log(sess, req, "ubah_kuota", email, "gagal")
             return self.back(sess, req, "err", str(ex), to=to)
         self.store.set_quota(email, mb)
-        self.log(sess, req, "ubah_kuota", "%s=%dM" % (email, mb))
-        return self.back(sess, req, "ok", "Kuota %s menjadi %d MB." % (email, mb), to=to)
+        self.log(sess, req, "ubah_kuota", "%s=%s" % (email, self.store.format_quota(mb)))
+        return self.back(sess, req, "ok", "Kuota %s menjadi %s." % (email, self.quota_text(mb)), to=to)
+
+    @route("POST", "/account/restrictions", "super")
+    def account_restrictions(self, req, sess, ctx):
+        """Kirim (allow|suspend|hold), terima (allow|suspend), login (allow|suspend = nonaktifkan akun).
+        Hanya kolom yang dikirim yang diubah. Semua divalidasi dulu sebelum ada yang ditulis."""
+        email = self.need_account(req.f("email"))
+        to = "/account?email=" + quote(email)
+        want = {}
+        for key, allowed in (("send", SEND_STATES), ("receive", RECEIVE_STATES), ("login", ("allow", "suspend"))):
+            v = req.f(key).strip().lower()
+            if v and v not in allowed:
+                self.log(sess, req, "batasi_" + key, email, "gagal")
+                return self.back(sess, req, "err", "Nilai %s tidak valid." % key, to=to)
+            if v:
+                want[key] = v
+        cur = self.store.get_restrictions(email)
+        cur["login"] = "suspend" if dict(self.store.list_accounts()).get(email) else "allow"
+        changed = []
+        for key in ("send", "receive", "login"):
+            if key in want and want[key] != cur[key]:
+                if key == "send":
+                    self.store.set_send(email, want[key])
+                elif key == "receive":
+                    self.store.set_receive(email, want[key])
+                else:
+                    self.store.set_disabled(email, want[key] == "suspend")
+                self.log(sess, req, "batasi_" + key, "%s: %s->%s" % (email, cur[key], want[key]))
+                changed.append(key)
+        if not changed:
+            return self.back(sess, req, "ok", "Tidak ada perubahan pembatasan untuk %s." % email, to=to)
+        return self.back(sess, req, "ok", "Pembatasan %s diperbarui (%s)." % (email, ", ".join(changed)), to=to)
+
+    @route("POST", "/password/generate", "any")
+    def password_generate(self, req, sess, ctx):
+        """Kata sandi kuat buatan server, dikirim sekali sebagai JSON dan tidak disimpan. Admin lalu memakainya di
+        isian kata sandi. Tidak pernah masuk audit atau log."""
+        self.log(sess, req, "buat_password")
+        body = json.dumps({"password": auth.generate_password(16)})
+        return Response(200, body.encode(), "application/json; charset=utf-8", [("Cache-Control", "no-store")])
+
+    # ---- antrean tahan -------------------------------------------------
+    @route("GET", "/holdqueue", "super")
+    def holdqueue(self, req, sess, ctx):
+        state, age, rows = self.holdq.report()
+        return Response(200, views.holdqueue_page(ctx, state, age, rows[:500], self.holdq.counts_by_sender(), self.holdq.results()[:10]))
+
+    @route("POST", "/holdqueue/action", "super")
+    def holdqueue_action(self, req, sess, ctx):
+        action = req.f("action").strip()
+        arg = req.f("sender" if action.endswith("-sender") else "qid").strip()
+        try:
+            rid = self.holdq.submit(action, arg)
+        except HoldError as ex:
+            self.log(sess, req, "antrean_" + action[:20], arg[:80], "gagal")
+            return self.back(sess, req, "err", str(ex), to="/holdqueue")
+        self.log(sess, req, "antrean_" + action, arg or "-")
+        return self.back(sess, req, "ok", "Permintaan dikirim ke mailserver (id %s). Muat ulang halaman beberapa detik lagi." % rid[:8],
+                         to="/holdqueue")
 
     @route("POST", "/account/toggle", "super")
     def account_toggle(self, req, sess, ctx):

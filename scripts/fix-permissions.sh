@@ -23,7 +23,7 @@ admin_gid=${ADMIN_GID:-10001}
 vmail_ids=${VMAIL_UID_GID:-5000:5000}
 fail() { echo "ERROR: $*" >&2; exit 1; }
 
-mkdir -p data/{mail-data,mail-state,mail-logs,usage,certs,caddy,roundcube/db,admin} backups migration/logs
+mkdir -p data/{mail-data,mail-state,mail-logs,usage,holdq/req,holdq/out,certs,caddy,roundcube/db,admin} backups migration/logs
 
 # Panel admin: data/admin (admins.json, audit.log) hanya untuk UID panel. Folder 700, berkas 600.
 chown -R "$admin_uid:$admin_gid" data/admin || fail "Gagal chown data/admin."
@@ -40,6 +40,12 @@ done
 chmod 700 data/certs backups migration/logs
 # Laporan pemakaian ditulis mailserver (root), dibaca panel (UID lain), jadi folder harus 755.
 chmod 755 data/usage
+
+# Antrean tahan: panel menaruh permintaan di data/holdq/req (milik UID panel), mailserver (root) memprosesnya
+# dan menulis laporan ke data/holdq/out (root, dibaca panel ro). Lihat config/dms/holdq-worker.sh.
+chown root:root data/holdq data/holdq/out || fail "Gagal chown data/holdq."
+chown "$admin_uid:$admin_gid" data/holdq/req || fail "Gagal chown data/holdq/req."
+chmod 755 data/holdq data/holdq/req data/holdq/out
 
 # Surel pengguna: dimiliki vmail (5000:5000). Mode tidak diubah (Dovecot mengaturnya).
 chown -R "$vmail_ids" data/mail-data || fail "Gagal chown data/mail-data ke $vmail_ids."

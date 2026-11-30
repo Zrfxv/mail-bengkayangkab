@@ -7,6 +7,7 @@ dan tidak di-commit (berisi data akun dan kunci): `postfix-accounts.cf`,
 - `dovecot.cf`: penyetelan Dovecot tambahan. Sintaks harus Dovecot 2.4 (DMS 16 ke atas).
 - `user-patches.sh` dan `quota-warning.sh`: DMS menjalankan `user-patches.sh` saat mulai, yang memasang `quota-warning.sh` (surel peringatan kuota 80%, 95%, dan pulih, berbahasa Indonesia) menggantikan skrip bawaan DMS. Kuota bawaan akun dari `DEFAULT_QUOTA_MB` (lewat `POSTFIX_MAILBOX_SIZE_LIMIT` di compose), bukan dari `dovecot.cf`.
 - `usage-report.sh`: dijalankan `user-patches.sh` saat kontainer mulai dan lalu tiap 5 menit (loop latar, bukan cron), menulis `/var/usage/usage-report.tsv` (host: `data/usage/`) yang dibaca panel admin. Periksa dengan `scripts/check-usage-report.sh`.
+- `postfix-send-access.cf` dan `postfix-receive-access.cf`: tabel access Postfix yang ditulis panel admin (pembatasan kirim dan terima per akun, tidak di-commit). `user-patches.sh` membuatnya bila belum ada dan memasangnya ke `main.cf`. `holdq-worker.sh`: pemroses antrean tahan. Penjelasan di `docs/ANTREAN-TAHAN.md`.
 - Berkas di folder ini yang dijalankan DMS sebagai root dipasang ro di kontainer `admin` (lihat `docker-compose.yml`).
 - `postfix-main.cf`: penguatan Postfix (VRFY mati, batas laju AUTH, banner).
 - `rspamd/override.d/ratelimit.conf`: batas kirim per akun lewat Rspamd.

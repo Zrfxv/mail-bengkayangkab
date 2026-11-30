@@ -77,6 +77,24 @@
     name.parentNode.insertBefore(av, name);
   }
 
+  // Rel menu hanya menampilkan ikon: label teks disembunyikan lewat CSS (tetap dibaca pembaca layar),
+  // dan title dipasang di sini sebagai tooltip. Label tombol Mode terang/gelap berubah saat diklik,
+  // jadi title disinkronkan lagi saat kursor atau fokus masuk.
+  function initRailTitles() {
+    var menu = document.getElementById('taskmenu');
+    if (!menu) { return; }
+    function sync(a) {
+      var inner = a && a.querySelector && a.querySelector('.inner');
+      var text = inner && inner.textContent.trim();
+      if (text && a.getAttribute('title') !== text) { a.setAttribute('title', text); }
+    }
+    function all() { Array.prototype.forEach.call(menu.querySelectorAll('a'), sync); }
+    function on(ev) { sync(ev.target.closest && ev.target.closest('a')); }
+    all();
+    menu.addEventListener('mouseover', on);
+    menu.addEventListener('focusin', on);
+  }
+
   function initDensity() {
     var box = document.querySelector('#taskmenu .special-buttons');
     if (!box || box.querySelector('.gm-density')) { return; }
@@ -157,7 +175,7 @@
   }
 
   ready(function () {
-    var steps = [initFocusMode, initCompose, initAvatar, initDensity, initQuota];
+    var steps = [initFocusMode, initCompose, initAvatar, initDensity, initRailTitles, initQuota];
     for (var i = 0; i < steps.length; i++) {
       try { steps[i](); } catch (e) { /* satu langkah gagal tidak boleh menghentikan yang lain */ }
     }

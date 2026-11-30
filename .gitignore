@@ -20,5 +20,7 @@ kunci-backup*
 config/dms/postfix-accounts.cf
 config/dms/postfix-virtual.cf
 config/dms/dovecot-quotas.cf
+config/dms/postfix-send-access.cf
+config/dms/postfix-receive-access.cf
 config/dms/opendkim/
 config/dms/rspamd/dkim/

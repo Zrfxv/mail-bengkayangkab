@@ -33,6 +33,8 @@ services:
       - ./data/mail-logs:/var/log/mail
       # Laporan pemakaian per kotak surel (ditulis config/dms/usage-report.sh), dibaca panel admin
       - ./data/usage:/var/usage
+      # Permintaan antrean tahan dari panel (req/) dan laporannya (out/), lihat config/dms/holdq-worker.sh
+      - ./data/holdq:/var/holdq
       - ./config/dms:/tmp/docker-mailserver
       - ./data/certs:/certs:ro
       - /etc/localtime:/etc/localtime:ro
@@ -190,12 +192,16 @@ services:
       - ./config/dms/user-patches.sh:/dms/user-patches.sh:ro
       - ./config/dms/quota-warning.sh:/dms/quota-warning.sh:ro
       - ./config/dms/usage-report.sh:/dms/usage-report.sh:ro
+      - ./config/dms/holdq-worker.sh:/dms/holdq-worker.sh:ro
       - ./config/dms/dovecot.cf:/dms/dovecot.cf:ro
       - ./config/dms/postfix-main.cf:/dms/postfix-main.cf:ro
       - ./config/dms/fail2ban-jail.cf:/dms/fail2ban-jail.cf:ro
       - ./config/dms/rspamd:/dms/rspamd:ro
       - ./data/mail-data:/var/mail:ro
       - ./data/usage:/var/usage:ro
+      # Antrean tahan: panel hanya menulis permintaan (req, rw) dan membaca laporan (out, ro)
+      - ./data/holdq/req:/holdq/req
+      - ./data/holdq/out:/holdq/out:ro
       - ./data/mail-logs:/var/log/mail:ro
       - ./data/admin:/data
     environment:
@@ -205,6 +211,8 @@ services:
       ADMIN_DMS_DIR: /dms
       ADMIN_MAIL_DIR: /var/mail
       ADMIN_USAGE_REPORT: /var/usage/usage-report.tsv
+      ADMIN_HOLDQ_DIR: /holdq
+      ADMIN_WEBMAIL_URL: https://${MAIL_HOSTNAME}
       ADMIN_DATA_DIR: /data
       ADMIN_MAIL_LOG: /var/log/mail/mail.log
       # Retensi audit (hari, 0 = tanpa pemangkasan) dan batas sesi (docs/KEAMANAN.md)

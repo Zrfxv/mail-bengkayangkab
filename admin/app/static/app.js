@@ -35,4 +35,75 @@
     var target = document.getElementById(c.getAttribute("data-toggle-off"));
     if (target) { target.hidden = c.checked; }
   });
+  // ---- halaman Kelola akun: kata sandi, meter kekuatan, kuota ----
+  function strength(pw) {
+    if (!pw) { return [0, "belum diisi"]; }
+    var score = 0;
+    if (pw.length >= 12) { score++; }
+    if (pw.length >= 16) { score++; }
+    if (/[a-z]/.test(pw) && /[A-Z]/.test(pw)) { score++; }
+    if (/\d/.test(pw) && /[^A-Za-z0-9]/.test(pw)) { score++; }
+    if (pw.length < 12) { score = Math.min(score, 1); }
+    if (/^(.)\1+$/.test(pw)) { score = 0; }
+    var names = ["lemah", "lemah", "cukup", "kuat", "sangat kuat"];
+    return [Math.max(score, 1), names[Math.max(score, 1)]];
+  }
+  function updateMeter(form) {
+    var inp = form.querySelector("[data-pw-input]");
+    var meter = form.querySelector("[data-pw-meter]");
+    if (!inp || !meter) { return; }
+    var r = strength(inp.value);
+    meter.setAttribute("data-level", String(inp.value ? r[0] : 0));
+    meter.querySelector(".meter-text").textContent = "Kekuatan: " + r[1];
+  }
+  document.addEventListener("input", function (ev) {
+    var form = ev.target.closest && ev.target.closest("[data-pwform]");
+    if (form && ev.target.matches("[data-pw-input]")) { updateMeter(form); }
+  });
+  document.addEventListener("click", function (ev) {
+    var t = ev.target;
+    var form = t.closest && t.closest("[data-pwform]");
+    if (!form) { return; }
+    var inp = form.querySelector("[data-pw-input]");
+    if (t.matches("[data-pw-toggle]")) {
+      var show = inp.type === "password";
+      inp.type = show ? "text" : "password";
+      t.textContent = show ? "Sembunyikan" : "Tampilkan";
+      t.setAttribute("aria-pressed", show ? "true" : "false");
+    }
+    if (t.matches("[data-pw-copy]") && navigator.clipboard) {
+      navigator.clipboard.writeText(inp.value).then(function () { t.textContent = "Tersalin"; });
+    }
+    if (t.matches("[data-pw-generate]")) {
+      var csrf = form.querySelector("input[name=csrf]").value;
+      t.disabled = true;
+      fetch("/password/generate", {
+        method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: "csrf=" + encodeURIComponent(csrf)
+      }).then(function (r) {
+        if (!r.ok) { throw new Error("gagal"); }
+        return r.json();
+      }).then(function (j) {
+        inp.value = j.password;
+        inp.type = "text";
+        var tg = form.querySelector("[data-pw-toggle]");
+        if (tg) { tg.textContent = "Sembunyikan"; tg.setAttribute("aria-pressed", "true"); }
+        var cp = form.querySelector("[data-pw-copy]");
+        if (cp) { cp.hidden = false; cp.textContent = "Salin"; }
+        updateMeter(form);
+      }).catch(function () {
+        window.alert("Gagal membuat kata sandi. Muat ulang halaman lalu coba lagi.");
+      }).then(function () { t.disabled = false; });
+    }
+  });
+  function syncQuota(sel) {
+    var form = sel.closest("[data-quota-form]");
+    var num = form && form.querySelector("[data-quota-num]");
+    if (num) { num.disabled = sel.value === "unlimited"; }
+  }
+  document.addEventListener("change", function (ev) {
+    if (ev.target.matches("[data-quota-unit]")) { syncQuota(ev.target); }
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-quota-unit]"), syncQuota);
 })();

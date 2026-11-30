@@ -24,10 +24,12 @@
   --compose-text: #0f5132;
   --compose-shadow: 0 1px 3px rgba(15, 40, 28, .18), 0 4px 14px rgba(15, 40, 28, .14);
   --compose-ring: rgba(15, 81, 50, .16);   /* garis tepi tipis hijau, bukan emas */
-  /* Ubin rel menu terpilih */
-  --tile-sel-bg: #d8ebdf;
-  --tile-sel-ring: #0f5132;
-  --tile-sel-text: #0f5132;
+  /* Ubin rel menu: isi tipis tanpa garis tepi, ubin aktif terisi penuh */
+  --tile-bg: rgba(15, 81, 50, .07);
+  --tile-bg-hover: rgba(15, 81, 50, .15);
+  --tile-fg: #0f5132;
+  --tile-sel-bg: #0f5132;
+  --tile-sel-text: #ffffff;
   /* Kuota: batang dan teks (kontras teks peringatan di atas latar #eef3f0 minimal 6:1) */
   --quota-ok: #0f5132;
   --quota-warn: #b45309;
@@ -66,9 +68,11 @@ html.dark-mode {
   --compose-bg-active: #183324;
   --compose-text: #ffffff;
   --compose-ring: #ffffff;
-  --tile-sel-bg: #183324;
-  --tile-sel-ring: #5fcf97;
-  --tile-sel-text: #5fcf97;
+  --tile-bg: rgba(255, 255, 255, .07);
+  --tile-bg-hover: rgba(255, 255, 255, .15);
+  --tile-fg: #e4ebe7;
+  --tile-sel-bg: #5fcf97;
+  --tile-sel-text: #06140c;
   --compose-shadow: 0 2px 8px rgba(0, 0, 0, .5);
   --quota-ok: #5fcf97;
   --quota-warn: #f2b705;
@@ -244,13 +248,17 @@ html.dark-mode #layout-menu { background: transparent; border-right: 0; }
 }
 #layout-menu .popover-header img { opacity: 1; }
 
-/* Item rel menu (Tulis, E-mail, Kontak, Pengaturan, Mode terang, Informasi, Keluar) memakai ubin yang sama:
-   ukuran, sudut, jarak, ikon di atas label. Tombol Tulis hanya berbeda di isi tombol, bukan di ukuran. */
+/* Item rel menu (Tulis, E-mail, Kontak, Pengaturan, Mode terang, Informasi, Keluar): hanya ikon, ubin persegi
+   berukuran sama dan berjarak sama. Label teks (.inner) disembunyikan secara visual tetapi tetap dibaca pembaca
+   layar, dan tooltip (title) dipasang custom.js. Tanpa garis tepi: ubin berisi warna tipis, ubin aktif terisi penuh. */
 #layout-menu #taskmenu a.logout, #layout-menu #taskmenu a.logout:hover { color: var(--danger) !important; }
 #layout-menu #taskmenu .special-buttons { background: transparent !important; }
 
 @media (min-width: 481px) {
-  :root { --tile-w: 66px; --tile-h: 64px; --tile-gap: 6px; --tile-icon: 1.3rem; }
+  :root { --tile: 44px; --tile-gap: 8px; --tile-icon: 1.2rem; --rail-w: 60px; }
+  /* rel sempit: lebar bawaan Elastic (sekitar 78px) dikecilkan */
+  html body #layout-menu { width: var(--rail-w); }
+  html body #layout-menu .popover-header img { max-width: calc(var(--rail-w) - 12px); }
   /* rel bisa digulir bila layar pendek: logo tetap di atas, ubin di area gulir */
   #layout-menu { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
   #layout-menu .popover-header { flex: none; }
@@ -261,58 +269,44 @@ html.dark-mode #layout-menu { background: transparent; border-right: 0; }
   #layout-menu #taskmenu::-webkit-scrollbar { display: none; }
   #layout-menu #taskmenu .action-buttons, #layout-menu #taskmenu .special-buttons {
     position: static; display: flex; flex-direction: column; align-items: center; width: 100%; flex: none;
+    gap: var(--tile-gap); background: transparent !important;
   }
+  /* jarak antarubin sama di seluruh rel, termasuk antara kelompok atas, tengah, dan bawah */
+  #layout-menu #taskmenu { gap: var(--tile-gap); }
   #layout-menu #taskmenu .special-buttons { margin-top: auto; padding-top: var(--tile-gap); }
-  #layout-menu #taskmenu .action-buttons { padding-bottom: var(--tile-gap); }
 
   html body #layout-menu #taskmenu a {
     position: relative; box-sizing: border-box; flex: none;
-    display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
-    width: var(--tile-w); height: var(--tile-h); min-height: 0; max-width: none; margin: calc(var(--tile-gap) / 2) auto; padding: 9px 2px 0;
-    border-radius: 18px; border: 2px solid var(--compose-ring) !important; /* Elastic: .menu.toolbar a { border: 0 !important } */
-    background: var(--compose-bg); color: var(--compose-text); box-shadow: var(--compose-shadow);
-    font-weight: 500; text-align: center; text-decoration: none; line-height: 1.1;
+    display: flex; align-items: center; justify-content: center;
+    width: var(--tile); height: var(--tile); min-height: 0; max-width: none; margin: 0; padding: 0;
+    border: 0 !important; /* Elastic: .menu.toolbar a { border: 0 !important } */
+    border-radius: 14px; background: var(--tile-bg); color: var(--tile-fg); box-shadow: none; outline: 0;
+    font-weight: 500; text-decoration: none; line-height: 1;
   }
-  html body #layout-menu #taskmenu a:hover, html body #layout-menu #taskmenu a:focus-visible {
-    background: var(--compose-bg-hover); color: var(--compose-text);
-  }
-  html body #layout-menu #taskmenu a:active { background: var(--compose-bg-active); }
+  html body #layout-menu #taskmenu a:hover { background: var(--tile-bg-hover); color: var(--tile-fg); }
+  html body #layout-menu #taskmenu a:active { background: var(--tile-bg-hover); }
   html body #layout-menu #taskmenu a.selected,
   html body #layout-menu #taskmenu a.selected:hover {
-    background: var(--tile-sel-bg); border-color: var(--tile-sel-ring) !important; color: var(--tile-sel-text); font-weight: 700;
+    background: var(--tile-sel-bg); color: var(--tile-sel-text);
   }
   html body #layout-menu #taskmenu a.logout, html body #layout-menu #taskmenu a.logout:hover { color: var(--danger) !important; }
+  html body #layout-menu #taskmenu a.logout.selected { color: var(--tile-sel-text) !important; }
+  /* garis fokus hanya untuk keyboard */
+  html body #layout-menu #taskmenu a:focus:not(:focus-visible) { outline: 0 !important; box-shadow: none !important; }
   html body #layout-menu #taskmenu a:focus-visible { outline: 2px solid var(--focus) !important; outline-offset: 2px; }
   html body #layout-menu #taskmenu a:before {
-    display: block; float: none; flex: none; width: auto; height: 1.5rem; margin: 0 0 3px; padding: 0;
-    background: none !important; border-radius: 0; color: inherit; font-size: var(--tile-icon); line-height: 1.5rem; text-align: center;
+    display: block; float: none; flex: none; width: auto; height: auto; margin: 0; padding: 0;
+    background: none !important; border-radius: 0; color: inherit; font-size: var(--tile-icon); line-height: 1; text-align: center;
   }
+  /* label: tersembunyi secara visual, tetap terbaca pembaca layar */
   html body #layout-menu #taskmenu a .inner {
-    display: block; max-width: 100%; padding: 0; font-size: .7rem; line-height: 1.1; font-weight: inherit;
-    overflow: hidden; text-overflow: ellipsis; white-space: normal; max-height: 2.2em;
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+    overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
   }
-  /* tombol Tulis di rel: dipakai bila custom.js tidak aktif atau di layout sempit */
-  #layout-menu #taskmenu .action-buttons a.compose:before { width: auto; height: 1.5rem; line-height: 1.5rem; }
 }
-/* rel sempit (tablet): hanya ikon, ubin lebih kecil tetapi tetap seragam */
-@media (min-width: 481px) and (max-width: 1024px) {
-  :root { --tile-w: 38px; --tile-h: 38px; --tile-gap: 8px; --tile-icon: 1.05rem; }
-  html body #layout-menu #taskmenu a { padding: 0; justify-content: center; border-radius: 12px; }
-  html body #layout-menu #taskmenu a:before { margin: 0; height: auto; line-height: 1; }
-  html body #layout-menu #taskmenu a .inner { display: none; }
-}
-/* layar pendek: ubin dimampatkan, lalu hanya ikon; rel tetap bisa digulir */
-@media (min-width: 1025px) and (max-height: 700px) {
-  :root { --tile-h: 54px; --tile-gap: 4px; --tile-icon: 1.15rem; }
-  html body #layout-menu #taskmenu a { padding-top: 6px; }
-}
-@media (min-width: 1025px) and (max-height: 520px) {
-  :root { --tile-w: 44px; --tile-h: 44px; --tile-gap: 4px; }
-  html body #layout-menu #taskmenu a { padding: 0; justify-content: center; border-radius: 14px; }
-  html body #layout-menu #taskmenu a:before { margin: 0; height: auto; line-height: 1; }
-  html body #layout-menu #taskmenu a .inner {
-    position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
-  }
+/* layar pendek: ubin sedikit lebih kecil; rel tetap bisa digulir */
+@media (min-width: 481px) and (max-height: 560px) {
+  :root { --tile: 38px; --tile-gap: 6px; --tile-icon: 1.05rem; }
 }
 /* Pada layar lebar tombol Tulis besar di sidebar menggantikan tombol di rel (custom.js) */
 @media (min-width: 1201px) {
@@ -592,7 +586,41 @@ html.dark-mode #message-objects .ui.alert, html.dark-mode .boxwarning, html.dark
 body.action-compose .formbuttons .btn.send, body.action-compose button.send {
   border-radius: 24px; min-height: 40px; padding: 0 28px; font-weight: 500;
 }
-#compose-headers .form-control, #compose-headers .recipient-input { border-radius: 8px; }
+/* Kolom penerima (Kepada, Cc, Bcc, Balas-ke): Roundcube mengganti input dengan <ul class="form-control recipient-input">
+   berisi pil alamat (li.recipient) dan <input> kecil (li.input). Aturan umum input:focus di atas ikut menimpa input
+   kecil itu, sehingga muncul kotak dalam kotak (cincin hijau di dalam, garis tepi lain di luar). Perbaikan: hanya
+   pembungkus <ul> yang memiliki garis tepi dan cincin fokus (sama dengan kolom lain seperti Judul), input kecil polos. */
+#compose-headers .form-control, #compose-headers .recipient-input, #compose-headers .custom-select { border-radius: var(--radius); }
+#compose-headers .input-group > .form-control:not(:last-child), #compose-headers .input-group > .custom-select:not(:last-child),
+#compose-headers .input-group > .recipient-input:not(:last-child) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+html body .recipient-input {
+  background-color: var(--surface); border: 1px solid var(--border); color: var(--text);
+}
+html body .recipient-input.focus, html body .recipient-input:focus-within {
+  border-color: var(--focus) !important; box-shadow: 0 0 0 3px var(--focus-ring) !important;
+  background-color: var(--surface); outline: 0;
+}
+html body .recipient-input li.input input,
+html body .recipient-input li.input input:focus,
+html body .recipient-input li.input input:focus-visible,
+html body .recipient-input li.input input:active {
+  background: transparent !important; border: 0 !important; border-radius: 0 !important;
+  box-shadow: none !important; outline: 0 !important; color: var(--text);
+}
+/* pil alamat: bersih, bulat, tanpa garis tepi */
+html body .recipient-input li.recipient {
+  border: 0; border-radius: 999px; background-color: var(--brand-soft); color: var(--brand); padding: 0 .35rem 0 .5rem;
+}
+html body .recipient-input li.recipient .name { color: inherit; font-weight: 500; }
+html body .recipient-input li.recipient a.button.icon { color: inherit; opacity: .7; }
+html body .recipient-input li.recipient a.button.icon:hover { opacity: 1; }
+html.dark-mode .recipient-input, html.dark-mode .recipient-input.focus, html.dark-mode .recipient-input:focus-within {
+  background-color: var(--surface); color: var(--text);
+}
+html.dark-mode .recipient-input { border-color: var(--border); }
+html.dark-mode .recipient-input.focus, html.dark-mode .recipient-input:focus-within { border-color: var(--focus); }
+html.dark-mode .recipient-input li.recipient { background-color: var(--brand-soft); border: 0; }
+html.dark-mode .recipient-input li.recipient .name, html.dark-mode .recipient-input li.recipient a.button.icon { color: var(--brand); }
 .propform fieldset, .formcontent { border-radius: var(--radius); }
 
 /* ====================================================================
