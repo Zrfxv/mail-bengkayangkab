@@ -50,6 +50,8 @@ Rilis 1.0.0 adalah versi stabil: seluruh fungsi setara pengelolaan email cPanel 
 | Sekali, sebelum produksi | Pasang unattended-upgrades di Ubuntu | [PEMELIHARAAN, bagian 1](docs/PEMELIHARAAN-JANGKA-PANJANG.md#1-pembaruan-keamanan-otomatis-ubuntu-unattended-upgrades) |
 | Sekali | Pasang jadwal backup di host (cron atau systemd timer). Stack hanya memperingatkan bila backup basi, tidak membuatnya | [PANDUAN-DEPLOY, bagian 13](docs/PANDUAN-DEPLOY.md#13-backup-terjadwal) |
 | Sekali | Simpan kunci privat backup offline di dua tempat, salin backup ke luar server | [PINDAH-SERVER.md](docs/PINDAH-SERVER.md) |
+| Saat pindah server atau CT | Backup akhir, restore di server bersih, atau vzdump CT, lalu alihkan DNS | [PINDAH-SERVER.md](docs/PINDAH-SERVER.md) |
+| Saat IP publik berganti | TTL, PTR, SPF, rekaman A, port forwarding, verifikasi | [GANTI-IP-PUBLIK.md](docs/GANTI-IP-PUBLIK.md) |
 | Sekali | Batasi panel admin ke IP kantor atau VPN (`ADMIN_ALLOW`), pastikan `ADMIN_EMAIL` kotak surel yang dibaca | [PANDUAN-DEPLOY, bagian 17](docs/PANDUAN-DEPLOY.md#17-panel-admin-akun-email) |
 | Saat cutover | PTR (reverse DNS) untuk `36.67.17.107`, DNS dan MX, lalu Let's Encrypt | [DNS-PINDAH-RECORD.md](docs/DNS-PINDAH-RECORD.md), [MIGRASI-CUTOVER.md](docs/MIGRASI-CUTOVER.md) |
 | Setelah cutover | Jalankan daftar uji | [UJI-SETELAH-CUTOVER.md](docs/UJI-SETELAH-CUTOVER.md) |
@@ -138,7 +140,8 @@ Server baru dapat disiapkan dan diuji lebih dulu sementara cPanel tetap melayani
 - [Antrean tahan: memeriksa surel keluar yang ditahan](docs/ANTREAN-TAHAN.md)
 - [Mailcow dibandingkan dengan stack ini](docs/MAILCOW-VS-STACK-INI.md)
 - [Memperbarui deploy yang sudah berjalan](docs/PANDUAN-DEPLOY.md#18-memperbarui-deploy-yang-sudah-berjalan)
-- [Pindah server, backup terjadwal, restore](docs/PINDAH-SERVER.md)
+- [Pindah server, backup terjadwal, restore, pindah CT Proxmox](docs/PINDAH-SERVER.md)
+- [Mengganti IP publik (server tetap): DNS, SPF, PTR, port forwarding, verifikasi](docs/GANTI-IP-PUBLIK.md)
 - [Logo, tema, dan pratinjau](branding/README.md)
 
 ## Proxmox LXC: nesting dan keyctl
