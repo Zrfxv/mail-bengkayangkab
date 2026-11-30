@@ -130,6 +130,9 @@ services:
       - ./config/roundcube/plugins/branding:/var/www/html/plugins/branding:ro
       # CSS dan lambang. Berada di bawah plugins/ agar dapat dilayani Roundcube 1.6 maupun 1.7 (static.php).
       - ./branding:/var/www/html/plugins/branding_assets:ro
+      # Status pembatasan akun (account-status.tsv) untuk pemberitahuan di webmail. Folder, bukan satu berkas,
+      # karena berkas diganti atomik. HANYA ro: Roundcube tidak boleh menulis, dan config/dms (hash kata sandi) tidak dipasang.
+      - ./data/holdq/out:/var/holdq/out:ro
       - ./branding/favicon.ico:/var/www/html/skins/elastic/images/favicon.ico:ro
       # Halaman kosong panel pratinjau (lambang berbayang, mengikuti mode terang dan gelap)
       - ./branding/watermark.html:/var/www/html/skins/elastic/watermark.html:ro
@@ -203,6 +206,7 @@ services:
       - ./config/dms/usage-report.sh:/dms/usage-report.sh:ro
       - ./config/dms/holdq-worker.sh:/dms/holdq-worker.sh:ro
       - ./config/dms/autosuspend.sh:/dms/autosuspend.sh:ro
+      - ./config/dms/account-status.sh:/dms/account-status.sh:ro
       - ./config/dms/dovecot.cf:/dms/dovecot.cf:ro
       - ./config/dms/postfix-main.cf:/dms/postfix-main.cf:ro
       - ./config/dms/fail2ban-jail.cf:/dms/fail2ban-jail.cf:ro

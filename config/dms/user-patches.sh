@@ -88,4 +88,18 @@ if [[ -f "$AS_SRC" && "${AUTO_SUSPEND_ENABLED:-1}" != "0" ]]; then
     echo "user-patches: gagal memasang deteksi pengiriman tidak wajar" >&2
   fi
 fi
+
+# Status akun yang dibatasi untuk pemberitahuan di Roundcube: tulis /var/holdq/out/account-status.tsv (host: data/holdq/out,
+# dipasang ro di Roundcube). Dicek tiap 2 detik, ditulis ulang hanya bila berkas pembatasan berubah atau tiap 30 detik.
+ST_SRC=/tmp/docker-mailserver/account-status.sh
+ST_DST=/usr/local/bin/account-status
+if [[ -f "$ST_SRC" ]]; then
+  if install -m 0755 -o root -g root "$ST_SRC" "$ST_DST" && mkdir -p /var/holdq/out; then
+    setsid bash -c 'while sleep 2; do timeout 10 /usr/local/bin/account-status || echo "account-status gagal $(date)" >&2; done' \
+      </dev/null >/dev/null 2>&1 &
+    echo "user-patches: status akun untuk Roundcube ditulis ke /var/holdq/out/account-status.tsv"
+  else
+    echo "user-patches: gagal memasang penulis status akun" >&2
+  fi
+fi
 exit 0

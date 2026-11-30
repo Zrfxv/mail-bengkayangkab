@@ -174,8 +174,16 @@
     if (rc.env && rc.env.quota_content) { applyQuota(rc.env.quota_content); }
   }
 
+  // Pemberitahuan status akun (branding.php): tombol tutup menyembunyikannya sampai halaman dimuat ulang
+  function initStatusBanner() {
+    var box = document.getElementById('gm-status-banner');
+    var btn = box && box.querySelector('.gm-status-close');
+    if (!btn) { return; }
+    btn.addEventListener('click', function () { box.hidden = true; });
+  }
+
   ready(function () {
-    var steps = [initFocusMode, initCompose, initAvatar, initDensity, initRailTitles, initQuota];
+    var steps = [initFocusMode, initCompose, initAvatar, initDensity, initRailTitles, initQuota, initStatusBanner];
     for (var i = 0; i < steps.length; i++) {
       try { steps[i](); } catch (e) { /* satu langkah gagal tidak boleh menghentikan yang lain */ }
     }

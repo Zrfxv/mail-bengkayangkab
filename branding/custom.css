@@ -674,6 +674,29 @@ html.dark-mode body.task-login #login-form { border-color: var(--border); }
   a.gm-compose { margin: 10px 12px; }
 }
 
+/* Pemberitahuan status akun (branding.php): kartu tetap di kiri bawah, di atas daftar. Tanpa JS tetap terbaca. */
+.gm-status-banner {
+  position: fixed; z-index: 1100; left: 76px; bottom: 14px; max-width: min(520px, calc(100vw - 92px));
+  padding: 10px 40px 10px 14px; border-radius: 12px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); box-shadow: var(--shadow-lg, 0 8px 24px rgba(15, 40, 28, .2));
+  font-size: .875rem; line-height: 1.45;
+}
+.gm-status-banner[hidden] { display: none; }
+.gm-status-banner p { margin: 0; padding-left: 10px; border-left: 4px solid var(--brand); }
+.gm-status-banner p + p { margin-top: 8px; }
+.gm-status-banner .gm-status-error { border-left-color: var(--danger); }
+.gm-status-banner .gm-status-warn { border-left-color: var(--accent); }
+.gm-status-banner .gm-status-close {
+  position: absolute; top: 4px; right: 6px; width: 32px; height: 32px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--muted); font-size: 1.4rem; line-height: 1; cursor: pointer;
+}
+.gm-status-banner .gm-status-close:hover, .gm-status-banner .gm-status-close:focus-visible {
+  background: var(--hover-bg); color: var(--text); outline: 2px solid var(--focus); outline-offset: 0;
+}
+@media (max-width: 768px) {
+  .gm-status-banner { left: 8px; right: 8px; max-width: none; bottom: 64px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }

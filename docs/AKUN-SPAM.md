@@ -115,6 +115,21 @@ Hanya **panel** yang menulis `config/dms/postfix-send-access.cf`. Panel memakai 
 
 Uji otomatis tanpa server: `bash scripts/tests/test-autosuspend.sh` (log palsu dan `sendmail` palsu) dan `python3 -m unittest discover -s admin/tests`.
 
+## Pemberitahuan di Roundcube
+
+Pemilik akun melihat kartu pemberitahuan di kiri bawah webmail (mail dan settings) bila:
+
+* pengiriman **ditangguhkan**: "Pengiriman email dari akun Anda sedang ditangguhkan. Silakan hubungi Diskominfo Kabupaten Bengkayang."
+* pengiriman **ditahan** untuk diperiksa (surel tetap diterima server, tetapi belum diteruskan),
+* penerimaan ke akun ditangguhkan,
+* kotak surel hampir penuh (90% ke atas) atau penuh (100%). Pemakaian diambil dari kuota IMAP dan disimpan di sesi selama 2 menit.
+
+Saat mengirim dari akun yang ditangguhkan, Roundcube menampilkan pesan yang sama, bukan galat SMTP mentah. Kartu dapat ditutup dengan tanda silang dan muncul lagi saat halaman dimuat ulang.
+
+Cara kerjanya: `config/dms/account-status.sh` (dijalankan `user-patches.sh` tiap 2 detik sebagai root di mailserver) membaca `postfix-send-access.cf`, `postfix-receive-access.cf`, dan `autosuspend-events.tsv`, lalu menulis `data/holdq/out/account-status.tsv` secara atomik: baris `#generated<TAB>epoch`, lalu satu baris per akun yang dibatasi (`email`, kirim `allow|hold|suspend`, terima `allow|suspend`, otomatis `0|1`). Berkas ditulis ulang dalam sekitar 2 detik setelah berkas pembatasan berubah, dan tiap 30 detik sebagai detak jantung. Plugin `branding` membacanya dengan parsing ketat dan **diam** bila berkas hilang, rusak, atau lebih tua dari 5 menit, jadi kegagalan penulis status tidak mengganggu webmail. Kolom otomatis adalah perkiraan terbaik.
+
+Batasan: Dovecot memberi jawaban gagal yang sama untuk kata sandi salah dan akun yang dinonaktifkan, jadi Roundcube tidak bisa membedakannya saat login. Halaman login hanya menambahkan catatan agar menghubungi Diskominfo bila kata sandi benar tetapi tidak bisa masuk. Tes: `bash scripts/tests/test-account-status.sh`.
+
 ## Lihat juga
 
 * [ANTREAN-TAHAN.md](ANTREAN-TAHAN.md): pembatasan, antrean tahan, kuota.
