@@ -232,6 +232,8 @@ services:
       - ./data/holdq/out:/holdq/out:ro
       - ./data/mail-logs:/var/log/mail:ro
       - ./data/admin:/data
+      # Versi rilis untuk footer panel (Dockerfile berkonteks ./admin, jadi berkas ini dipasang ro)
+      - ./VERSION:/srv/VERSION:ro
     environment:
       TZ: ${TZ:-Asia/Pontianak}
       ALLOWED_DOMAIN: ${DOMAIN}

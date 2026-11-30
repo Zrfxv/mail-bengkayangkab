@@ -1,4 +1,6 @@
 """Tampilan HTML. Setiap nilai dinamis melewati e() (html.escape)."""
+import os
+import re
 import time
 from html import escape
 from urllib.parse import quote
@@ -59,6 +61,22 @@ NAV = [("/", "Ringkasan", "any"), ("/accounts", "Akun", "any"), ("/aliases", "Al
 THEME_BTN = '<button type="button" class="btn small ghost theme" data-theme-toggle aria-label="Ganti tema terang atau gelap" title="Ganti tema">Tema</button>'
 
 
+def app_version():
+    """Versi dari berkas VERSION (ADMIN_VERSION_FILE, bawaan /srv/VERSION, lalu akar repositori); "tidak diketahui" bila tidak ada."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for path in (os.environ.get("ADMIN_VERSION_FILE"), "/srv/VERSION", os.path.join(here, "..", "..", "VERSION")):
+        if not path:
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                v = f.read(64).strip()
+        except OSError:
+            continue
+        if re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,31}", v):
+            return v
+    return "tidak diketahui"
+
+
 def page(title, body, ctx, active="", actions="", center=False):
     if ctx.get("user"):
         links = "".join(
@@ -98,8 +116,8 @@ def page(title, body, ctx, active="", actions="", center=False):
             '<img class="logo" src="/static/logo.png" alt="Lambang Kabupaten Bengkayang" width="40" height="56">'
             '<span>Panel Admin Email<small>Kabupaten Bengkayang</small></span></a>%s</div></header>'
             '<main class="container%s">%s<div class="pagehead"><h1>%s</h1>%s</div>%s</main>'
-            '<footer class="foot"><div class="container">Pemerintah Kabupaten Bengkayang. Semua tindakan admin dicatat.</div></footer>'
-            '</body></html>') % (e(title), nav, " center" if center else "", flash, e(title), actions, body)
+            '<footer class="foot"><div class="container">Pemerintah Kabupaten Bengkayang. Semua tindakan admin dicatat. <span class="ver">Versi %s</span></div></footer>'
+            '</body></html>') % (e(title), nav, " center" if center else "", flash, e(title), actions, body, e(app_version()))
 
 
 def login_page(ctx, error="", need_code=True):
