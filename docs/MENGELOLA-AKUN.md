@@ -236,10 +236,10 @@ Pendaftaran 2FA (TOTP) hanya dapat dimulai dengan **token pendaftaran** sekali p
 Reset darurat lewat server (butuh kontainer `admin-panel` berjalan; bila belum, ganti `exec` dengan `run --rm`):
 
 ```
-docker compose exec admin-panel python -m app.cli reset-2fa NAMA
+docker compose exec admin python -m app.cli reset-2fa NAMA
 ```
 
-Perintah ini mencetak token pendaftaran baru sekali saja. Sesi yang sedang berjalan otomatis berhenti pada permintaan berikutnya, tanpa memulai ulang kontainer. Daftar admin: `docker compose exec admin-panel python -m app.cli list-admins`.
+Perintah ini mencetak token pendaftaran baru sekali saja. Sesi yang sedang berjalan otomatis berhenti pada permintaan berikutnya, tanpa memulai ulang kontainer. Daftar admin: `docker compose exec admin python -m app.cli list-admins`.
 
 ### Tugas harian di panel
 
