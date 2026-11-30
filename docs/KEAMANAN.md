@@ -77,7 +77,7 @@ Status: `Selesai` berarti perubahan ada di repositori. `Sebagian` berarti ada ke
 | 37 | Backup terenkripsi (age atau gpg, kunci publik), `umask 077`, berkas 600, retensi | Selesai (diuji dengan age) | `scripts/backup.sh` |
 | 38 | Restore mendukung `.age`, `.gpg`, dan arsip lama; menolak jalur berbahaya | Selesai (diuji) | `scripts/restore.sh` |
 | 39 | `shellcheck` bersih untuk semua skrip | Selesai | `scripts/*.sh` |
-| 40 | Docker di LXC privileged | Risiko diterima, lihat bagian 4 | [KELAYAKAN-2GB.md](KELAYAKAN-2GB.md) |
+| 40 | Docker di LXC | Produksi memakai LXC unprivileged dengan nesting dan keyctl; risiko LXC privileged dijelaskan di bagian 4 | [KELAYAKAN-2GB.md](KELAYAKAN-2GB.md) |
 
 ## 3. Ringkasan perubahan
 
@@ -115,7 +115,7 @@ Status: `Selesai` berarti perubahan ada di repositori. `Sebagian` berarti ada ke
 
 | Risiko | Penjelasan dan mitigasi |
 |---|---|
-| LXC privileged | Root di kontainer sama dengan root di host Proxmox. Bila kontainer Docker ditembus, host terancam. Disarankan LXC unprivileged dengan nesting dan keyctl, atau VM. Detail di [KELAYAKAN-2GB.md](KELAYAKAN-2GB.md). |
+| LXC privileged | Tidak dipakai di produksi (CT 104 unprivileged). Bila suatu saat dipakai: root di kontainer sama dengan root di host Proxmox, sehingga bila kontainer Docker ditembus host terancam. Pilih LXC unprivileged dengan nesting dan keyctl, atau VM. Detail di [KELAYAKAN-2GB.md](KELAYAKAN-2GB.md). |
 | CSP memerlukan `unsafe-inline` dan `unsafe-eval` | Batasan Roundcube. Tetap diperlukan sanitasi dan pembaruan Roundcube yang rutin. |
 | Tebak password lewat webmail | Roundcube tidak meneruskan IP klien ke Dovecot (tidak ada `x-originating-ip` pada IMAP ID), jadi fail2ban DMS melihat semua login webmail dari IP kontainer Roundcube dan subnet itu dikecualikan agar tidak memblokir semua pengguna. Perlindungan yang ada: `login_rate_limit` Roundcube per IP klien nyata, batas laju per akun di Rspamd untuk pengiriman, kebijakan password kuat. Mitigasi yang dapat ditambahkan (belum dipasang, perlu uji): kebijakan password kuat dan unik per akun, kunci per akun lewat `auth_policy` Dovecot, atau meneruskan IP klien ke Dovecot dengan `imap_login_trusted_networks` dan `imap_ident` Roundcube. Alternatifnya, pasang fail2ban di host yang membaca `docker logs roundcube` (baris `Login failed for ... from IP`) dan memblokir port 443, lalu uji dengan hati-hati. Serangan langsung ke 993/587 terlihat dengan IP asli dan diblokir fail2ban DMS. |
 | Verifikasi sertifikat mati pada mode uji | Hanya selama `CADDY_TLS=internal`. Lalu lintas tetap terenkripsi di jaringan Docker internal. |
@@ -216,7 +216,7 @@ Temuan terkait kapabilitas DMS (NET_ADMIN) dan LXC dapat diabaikan dengan alasan
 - Bulanan: periksa rilis baru [Roundcube](https://github.com/roundcube/roundcubemail/releases), [DMS](https://github.com/docker-mailserver/docker-mailserver/releases), dan [Caddy](https://github.com/caddyserver/caddy/releases). Ubah tag di `docker-compose.yml`, baca catatan rilis, lalu `docker compose pull && docker compose up -d`. Backup dahulu.
 - Saat ada rilis keamanan Roundcube: perbarui dalam hitungan hari.
 - Tinjau log: `docker compose logs --since 24h mailserver | grep -i -E 'warning|error|fail'`.
-- Pastikan `scripts/sync-certs.sh` dan `scripts/backup.sh` berjalan dari cron, dan uji `restore.sh` di server cadangan setahun dua kali.
+- Sinkronisasi sertifikat berjalan otomatis di dalam mailserver (tanpa cron). Pastikan `scripts/backup.sh` berjalan dari cron atau timer host, dan uji `restore.sh` di server cadangan setahun dua kali.
 - Pantau kedaluwarsa PHP: cabang 8.4 mendapat dukungan keamanan sampai 31 Des 2028.
 
 ## Yang belum diuji

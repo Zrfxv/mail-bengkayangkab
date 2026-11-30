@@ -105,7 +105,7 @@ openssl s_client -starttls smtp -connect mail.bengkayangkab.go.id:587 -servernam
 openssl s_client -connect mail.bengkayangkab.go.id:993 -servername mail.bengkayangkab.go.id </dev/null 2>/dev/null | openssl x509 -noout -issuer -dates
 ```
 
-Penerbit harus Let's Encrypt (bukan Caddy Local Authority), setelah `scripts/sync-certs.sh`. Pastikan cron mingguan sync-certs terpasang. Jalankan `sudo scripts/healthcheck.sh`.
+Penerbit harus Let's Encrypt (bukan Caddy Local Authority), setelah `scripts/sync-certs.sh`. Sinkronisasi sertifikat berjalan otomatis tiap 10 menit di dalam mailserver (`config/dms/cert-sync.sh`), tanpa cron. Jalankan `sudo scripts/healthcheck.sh`.
 
 ## 7. Yang tidak dapat diverifikasi tanpa server hidup
 

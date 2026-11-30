@@ -281,10 +281,25 @@ Perintah ini tidak mencetak token: admin itu mendaftar ulang saat login berikutn
 | Buka webmail akun | Tombol **Cek Email** di halaman akun (membuka tab baru, alamat dari `ADMIN_WEBMAIL_URL`, bawaan `https://MAIL_HOSTNAME`) |
 | Nonaktifkan atau hapus akun | Halaman akun (superadmin). Nonaktifkan menutup login tanpa menghapus surel; hapus tidak menghapus folder surel di disk |
 | Alias | Menu **Alias** (superadmin). Sumber alias hanya boleh di domain `ALLOWED_DOMAIN` |
-| Kelola admin panel | Menu **Admin** (superadmin): tambah admin, reset 2FA |
+| Kelola admin panel | Menu **Kelola admin** (superadmin): tambah admin, ubah peran, reset kata sandi (tampil sekali), reset 2FA, cabut perangkat tepercaya, nonaktifkan atau aktifkan, dan hapus (ketik nama admin untuk konfirmasi). Rincian di bagian [Kelola admin panel](#kelola-admin-panel) |
 | Log audit | Menu **Audit** (superadmin). Semua login (termasuk yang gagal dan penguncian), perubahan akun, dan reset tercatat di `data/admin/audit.log` (password dan token tidak pernah dicatat). Entri lebih tua dari `AUDIT_RETENTION_DAYS` (365 hari) dihapus otomatis |
 
 Pemakaian penyimpanan dibaca dari `maildirsize` bila ada, dan bila tidak ada panel menelusuri folder surel akun. DMS 17 memakai Dovecot 2.4 dengan `quota_driver = count`, yang tidak membuat `maildirsize`, jadi pada DMS 17 yang dipakai adalah penelusuran folder (belum diuji pada server nyata).
+
+### Kelola admin panel
+
+Menu **Kelola admin** (hanya superadmin) menampilkan daftar admin dan tombol **Kelola** pada tiap baris. Isinya:
+
+| Aksi | Efek |
+|---|---|
+| Ubah peran | Menukar peran superadmin dan helpdesk. Sesi admin itu dicabut |
+| Reset kata sandi | Membuat kata sandi sementara acak yang **tampil sekali** di layar. Serahkan lewat jalur aman. Sesi admin itu dicabut |
+| Reset 2FA | Membuang rahasia dan kode pemulihan lama. Admin mendaftar ulang dengan QR saat login berikutnya |
+| Cabut perangkat tepercaya | Menghapus semua perangkat tepercaya admin itu |
+| Nonaktifkan atau Aktifkan | Admin nonaktif tidak bisa masuk dan sesinya dicabut. Data tetap ada |
+| Hapus admin | Menghapus admin permanen. Harus mengetik nama admin untuk konfirmasi |
+
+Pengaman: superadmin tidak dapat menghapus, menurunkan peran, atau menonaktifkan dirinya sendiri, dan superadmin aktif terakhir tidak dapat dihapus, diturunkan, atau dinonaktifkan. Untuk akun sendiri pakai **Kata sandi saya** dan **Ganti 2FA saya**. Setiap aksi tercatat di audit.
 
 ### Mengubah kuota
 

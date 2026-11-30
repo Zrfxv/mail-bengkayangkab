@@ -2,7 +2,7 @@
 
 ## Mailcow tidak layak di 2 GB
 
-Mailcow menjalankan sekitar 15 kontainer (SOGo, ClamAV, Rspamd, MariaDB, Redis, Nginx, PHP-FPM, Dovecot, Postfix, Unbound, dan lain-lain). Kebutuhan resminya minimal sekitar 4 GB RAM, dan praktisnya 4 sampai 6 GB bila ClamAV aktif. Di 2 GB, mailcow akan sering kena OOM kill. Setelah RAM naik ke 4 GB, mailcow baru sebatas mungkin tetapi tanpa cadangan. Karena itu mailcow tetap tidak dipakai.
+Mailcow menjalankan sekitar 15 kontainer (SOGo, ClamAV, Rspamd, MariaDB, Redis, Nginx, PHP-FPM, Dovecot, Postfix, Unbound, dan lain-lain). Dokumentasi resminya menyebut minimum 6 GiB RAM ditambah 1 GiB swap, dan melarang pemasangan di LXC (rincian di [MAILCOW-VS-STACK-INI.md](MAILCOW-VS-STACK-INI.md)). Di 2 GB mailcow akan sering kena OOM kill, dan di server produksi ini (4 GB, LXC) syarat resminya juga tidak terpenuhi. Karena itu mailcow tidak dipakai.
 
 ## Stack yang dipilih
 
@@ -21,8 +21,8 @@ Di 2 GB total sekitar 0,8 sampai 1,2 GB. Di 4 GB dengan ClamAV total sekitar 2,2
 
 ## Trade-off
 
-- Tidak ada panel admin web. Akun dikelola lewat CLI atau CSV (`scripts/add-accounts-from-csv.sh`, `docker exec mailserver setup ...`).
-- ClamAV mati di host 2 GB (tidak ada pemindaian virus di server, Rspamd tetap menyaring spam). Di host 4 GB ClamAV dihidupkan lewat `ENABLE_CLAMAV=1` di `.env`. Bila RAM ternyata kurang (cek `docker stats` dan `dmesg | grep -i oom`), kembalikan ke `0`.
+- Pengelolaan akun lewat panel admin web buatan sendiri (`admin/`, lihat [MENGELOLA-AKUN.md](MENGELOLA-AKUN.md)), bukan panel bawaan seperti Mailcow. CLI dan CSV (`scripts/add-accounts-from-csv.sh`, `docker exec mailserver setup ...`) tetap bisa dipakai bersama panel.
+- ClamAV mati di host 2 GB (tidak ada pemindaian virus di server, Rspamd tetap menyaring spam). Di host 4 GB (produksi) ClamAV dihidupkan lewat `ENABLE_CLAMAV=1` di `.env`. Bila RAM ternyata kurang (cek `docker stats` dan `dmesg | grep -i oom`), kembalikan ke `0`.
 - Rspamd dipilih daripada SpamAssassin karena lebih hemat RAM dan sudah menangani DKIM, SPF, dan DMARC.
 - Penggantian password: ubah baris pengguna di CSV lalu jalankan `scripts/add-accounts-from-csv.sh` (password tidak tampil di daftar proses), atau `docker exec -it mailserver setup email update user@bengkayangkab.go.id` (interaktif, tanpa mengetik password di perintah). Plugin `password` Roundcube sengaja tidak diaktifkan (alasan: [MENGELOLA-AKUN.md](MENGELOLA-AKUN.md#8-mengapa-pengguna-belum-bisa-ganti-password-sendiri-di-webmail)).
 - SQLite untuk Roundcube cukup untuk puluhan sampai ratusan akun. Untuk beban besar pertimbangkan PostgreSQL.
@@ -33,11 +33,11 @@ Sediakan swap 2 GB. Di LXC, swap diatur dari host Proxmox (Resources > Swap), bu
 
 ## Pengaturan LXC (Proxmox)
 
-Container saat ini dibuat privileged (Unprivileged tidak dicentang), Ubuntu 22.04 atau 24.04.
+Produksi memakai CT 104 unprivileged dengan nesting dan keyctl, Ubuntu 26.04 ([PANDUAN-DEPLOY.md](PANDUAN-DEPLOY.md#1-persiapan-di-proxmox)). Bagian di bawah juga menjelaskan jalur privileged untuk pembanding.
 
 ### Mengaktifkan nesting dan keyctl
 
-Pada wizard pembuatan container, kotak Nesting abu-abu dan mati selama Unprivileged tidak dicentang. Aktifkan sesudah container dibuat. Docker membutuhkan keduanya:
+Pada container unprivileged kotak Nesting dapat dicentang di wizard. Pada container privileged kotak itu abu-abu dan mati, jadi aktifkan sesudah container dibuat. Docker membutuhkan keduanya:
 
 - Web Proxmox: pilih container, Options > Features > Edit, centang Nesting dan keyctl, lalu OK.
 - Atau di shell host Proxmox: `pct set <CTID> --features nesting=1,keyctl=1`.
@@ -47,13 +47,13 @@ Pada wizard pembuatan container, kotak Nesting abu-abu dan mati selama Unprivile
 
 ### Privileged atau unprivileged
 
-| | Privileged (pilihan saat ini) | Unprivileged + nesting + keyctl (disarankan) | VM |
+| | Privileged (tidak dipakai) | Unprivileged + nesting + keyctl (dipakai produksi) | VM |
 |---|---|---|---|
 | Root di container | Sama dengan root di host (UID tidak dipetakan) | Dipetakan ke UID tinggi tanpa hak di host | Terpisah penuh |
 | Bila Docker atau kontainer ditembus | Penyerang berpotensi menguasai host Proxmox dan container lain | Dampak lebih terbatas | Paling terbatas |
 | Kemudahan | Paling sedikit kendala izin | Perlu penyesuaian kepemilikan folder bind mount | Sama seperti server biasa |
 
-Rekomendasi: gunakan unprivileged + nesting + keyctl atau VM, karena server email terpapar internet pada port 25, 465, 587, 993, 80, dan 443. Jalur privileged tetap didukung dan didokumentasikan di sini karena itu pilihan yang dipakai. Bila tetap privileged, kurangi risikonya dengan: tidak berbagi container dengan layanan lain, membatasi akses SSH ke IP admin, menjaga host Proxmox dan kernel tetap terbarui, serta tidak menambahkan `lxc.apparmor.profile: unconfined` kecuali terpaksa.
+Rekomendasi: gunakan unprivileged + nesting + keyctl atau VM, karena server email terpapar internet pada port 25, 465, 587, 993, 80, dan 443. Jalur privileged tetap berfungsi tetapi tidak dipakai di produksi. Bila suatu saat tetap memakai privileged, kurangi risikonya dengan: tidak berbagi container dengan layanan lain, membatasi akses SSH ke IP admin, menjaga host Proxmox dan kernel tetap terbarui, serta tidak menambahkan `lxc.apparmor.profile: unconfined` kecuali terpaksa.
 
 Mengubah container yang sudah berisi data dari privileged ke unprivileged tidak dapat dilakukan lewat tombol. Caranya: backup dengan `scripts/backup.sh`, buat container unprivileged baru, pasang Docker, lalu pulihkan dengan `scripts/restore.sh` (lihat [PINDAH-SERVER.md](PINDAH-SERVER.md)). Kepemilikan folder `data/` mungkin perlu disesuaikan dengan pemetaan UID.
 
