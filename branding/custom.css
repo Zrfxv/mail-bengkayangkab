@@ -255,7 +255,7 @@ html.dark-mode #layout-menu { background: transparent; border-right: 0; }
 #layout-menu #taskmenu .special-buttons { background: transparent !important; }
 
 @media (min-width: 481px) {
-  :root { --tile: 44px; --tile-gap: 8px; --tile-icon: 1.2rem; --rail-w: 60px; }
+  :root { --tile: 44px; --tile-gap: 8px; --tile-icon: 1.2rem; --tile-icon-box: 1.5rem; --rail-w: 60px; }
   /* rel sempit: lebar bawaan Elastic (sekitar 78px) dikecilkan */
   html body #layout-menu { width: var(--rail-w); }
   html body #layout-menu .popover-header img { max-width: calc(var(--rail-w) - 12px); }
@@ -294,9 +294,13 @@ html.dark-mode #layout-menu { background: transparent; border-right: 0; }
   /* garis fokus hanya untuk keyboard */
   html body #layout-menu #taskmenu a:focus:not(:focus-visible) { outline: 0 !important; box-shadow: none !important; }
   html body #layout-menu #taskmenu a:focus-visible { outline: 2px solid var(--focus) !important; outline-offset: 2px; }
+  /* ikon: kotak tetap di tengah ubin. Elastic memberi :before lebar 1.18em, margin, float, dan line-height setinggi
+     rel (bergantung pada layar), sehingga glyph bergeser dari tengah. Di sini semuanya dinetralkan. */
   html body #layout-menu #taskmenu a:before {
-    display: block; float: none; flex: none; width: auto; height: auto; margin: 0; padding: 0;
-    background: none !important; border-radius: 0; color: inherit; font-size: var(--tile-icon); line-height: 1; text-align: center;
+    display: flex !important; align-items: center; justify-content: center; flex: none; float: none !important;
+    box-sizing: border-box; width: var(--tile-icon-box) !important; min-width: 0 !important; height: var(--tile-icon-box) !important;
+    margin: 0 !important; padding: 0; position: static; transform: none;
+    background: none !important; border-radius: 0; color: inherit; font-size: var(--tile-icon); line-height: 1 !important; text-align: center;
   }
   /* label: tersembunyi secara visual, tetap terbaca pembaca layar */
   html body #layout-menu #taskmenu a .inner {
@@ -306,7 +310,7 @@ html.dark-mode #layout-menu { background: transparent; border-right: 0; }
 }
 /* layar pendek: ubin sedikit lebih kecil; rel tetap bisa digulir */
 @media (min-width: 481px) and (max-height: 560px) {
-  :root { --tile: 38px; --tile-gap: 6px; --tile-icon: 1.05rem; }
+  :root { --tile: 38px; --tile-gap: 6px; --tile-icon: 1.05rem; --tile-icon-box: 1.35rem; }
 }
 /* Pada layar lebar tombol Tulis besar di sidebar menggantikan tombol di rel (custom.js) */
 @media (min-width: 1201px) {
@@ -489,20 +493,25 @@ table#messagelist tbody tr:hover td { background: var(--hover-bg); }
 table#messagelist tbody tr.selected td, html.gm-kbd table#messagelist tbody tr.focused td {
   background: var(--brand-soft); color: var(--text);
 }
-/* Baris pertama tidak boleh tampak terfokus saat baru masuk atau memakai mouse. Roundcube memberi fokus
-   pada daftar lewat skrip (garis hijau di tepi kiri dan outline). Indikator hanya tampil setelah
-   pengguna memakai keyboard (kelas gm-kbd pada <html>, diatur custom.js), jadi :focus-visible tetap berfungsi. */
-html:not(.gm-kbd) table.listing.focus tbody tr.focused > td:first-child,
-html:not(.gm-kbd) table.listing.focus:not(.withselection) tbody tr.focused > td.selection + td {
-  border-left-color: transparent;
+/* Baris terpilih hanya ditandai dengan warna latar, tanpa garis di tepi. Elastic menambahkan garis 2px di tepi kiri
+   baris terfokus (td:first-child) dan sebelumnya ada garis dalam 4px di baris terpilih: keduanya dibuang. Roundcube
+   memberi fokus pada daftar lewat skrip saat halaman dibuka, jadi baris pertama juga tidak boleh tampak terfokus
+   untuk pengguna mouse. Indikator fokus keyboard hanya tampil setelah tombol keyboard dipakai (kelas gm-kbd pada
+   <html>, diatur custom.js) dan hanya lewat :focus-visible untuk tautan di dalam baris. */
+html body table.listing.focus tbody tr.focused > td:first-child,
+html body table.listing.focus:not(.withselection) tbody tr.focused > td.selection + td,
+html body table#messagelist tbody tr.selected > td:first-child {
+  border-left-color: transparent !important; box-shadow: none !important;
 }
-html:not(.gm-kbd) table#messagelist:focus, html:not(.gm-kbd) table#messagelist:focus-visible,
-html:not(.gm-kbd) table#messagelist tbody tr:focus, html:not(.gm-kbd) table#messagelist tbody tr:focus-visible,
-html:not(.gm-kbd) #messagelistcontainer:focus, html:not(.gm-kbd) #messagelistcontainer:focus-visible,
-html:not(.gm-kbd) #messagelistcontainer [tabindex]:focus-visible {
-  outline: 0 !important; box-shadow: none !important;
+table#messagelist tbody tr, table#messagelist tbody tr:focus, table#messagelist tbody tr:focus-visible,
+table#messagelist tbody tr td, table#messagelist tbody tr td a, table#messagelist tbody tr td a:focus {
+  outline: 0;
 }
-table#messagelist tbody tr.selected td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
+table#messagelist, #messagelistcontainer { outline: 0; }
+table#messagelist tbody tr td a:focus-visible, html.gm-kbd table#messagelist tbody tr td a:focus-visible {
+  outline: 2px solid var(--focus) !important; outline-offset: -2px;
+}
+html:not(.gm-kbd) table#messagelist tbody tr td a:focus-visible { outline: 0 !important; }
 
 table#messagelist td.subject span { line-height: 1.8em; }
 html.gm-compact table#messagelist td.subject span { line-height: 1.5em; }
@@ -672,6 +681,136 @@ html.dark-mode body.task-login #login-form { border-color: var(--border); }
   .message-htmlpart, #messagebody { font-size: 1rem; }
   #message-header .subject { font-size: 1.25rem; }
   a.gm-compose { margin: 10px 12px; }
+}
+
+/* ====================================================================
+   Ponsel (Elastic: lebar sampai 480px, html.layout-phone)
+   Rel menu kiri menjadi panel geser (#layout-menu.popover) dan menu toolbar kanan menjadi popover penuh tinggi.
+   Elastic memakai warna abu-abu gelap dan biru bawaan; di sini keduanya dibuat opaque dengan warna lambang.
+   Label (.inner) di panel ponsel TIDAK disembunyikan: penyembunyian label hanya berlaku di rel desktop (min-width 481px).
+   ==================================================================== */
+:root {
+  --pm-bg: #0f5132; --pm-head: #0a3d25; --pm-fg: #ffffff; --pm-fg-soft: rgba(255, 255, 255, .78);
+  --pm-hover: rgba(255, 255, 255, .12); --pm-sel: rgba(255, 255, 255, .22); --pm-line: rgba(255, 255, 255, .16);
+  --pm-logout: #ffc9c2; --pm-focus: #ffffff;
+}
+html.dark-mode {
+  --pm-bg: #16251d; --pm-head: #0f1814; --pm-fg: #e4ebe7; --pm-fg-soft: #a9b7af;
+  --pm-hover: rgba(255, 255, 255, .08); --pm-sel: #21402f; --pm-line: #2a3a31;
+  --pm-logout: #ff8a80; --pm-focus: #5fcf97;
+}
+@media (max-width: 480px) {
+  /* panel menu kiri: opaque, warna lambang */
+  html body #layout-menu, html.dark-mode body #layout-menu, html.dark-mode.layout-phone body #layout-menu {
+    background: var(--pm-bg) !important; border: 0; color: var(--pm-fg); z-index: 1300;
+    box-shadow: 0 0 0 100vmax transparent, 6px 0 24px rgba(0, 0, 0, .35);
+  }
+  html body #layout-menu .popover-header, html.dark-mode body #layout-menu .popover-header {
+    background: var(--pm-head) !important; border: 0; color: var(--pm-fg);
+  }
+  #layout-menu .popover-header img { background: #fff; border-radius: 10px; padding: 3px; max-height: 46px; width: auto; }
+  #layout-menu .popover-header a.button.cancel, #layout-menu .popover-header a.button.cancel:before { color: var(--pm-fg) !important; }
+  html body #layout-menu #taskmenu {
+    background: transparent; display: flex; flex-direction: column; gap: 2px; padding: 8px 8px 12px; overflow-y: auto;
+  }
+  html body #layout-menu #taskmenu .action-buttons, html body #layout-menu #taskmenu .special-buttons {
+    position: static; display: flex; flex-direction: column; gap: 2px; background: transparent !important; width: auto;
+  }
+  html body #layout-menu #taskmenu .special-buttons { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--pm-line); }
+  html body #layout-menu #taskmenu a, html.dark-mode body #layout-menu #taskmenu .special-buttons a:not(:focus) {
+    display: flex; align-items: center; gap: 4px; box-sizing: border-box; width: 100%; height: auto; min-height: 48px;
+    margin: 0; padding: 0 12px; border: 0 !important; border-radius: 12px; background: transparent; color: var(--pm-fg);
+    font-size: 1.05rem; font-weight: 500; line-height: 1.2; text-align: left; text-decoration: none; box-shadow: none; outline: 0;
+  }
+  html body #layout-menu #taskmenu a:before {
+    display: inline-flex !important; align-items: center; justify-content: center; flex: none; float: none !important;
+    width: 1.8rem !important; height: 1.8rem !important; margin: 0 8px 0 0 !important; color: inherit; line-height: 1 !important;
+    font-size: 1.2rem; text-align: center;
+  }
+  html body #layout-menu #taskmenu a .inner {
+    position: static; width: auto; height: auto; margin: 0; padding: 0; clip: auto; clip-path: none;
+    overflow: visible; white-space: normal; font-size: 1.05rem; color: inherit;
+  }
+  html body #layout-menu #taskmenu a:hover, html body #layout-menu #taskmenu a:active { background: var(--pm-hover); color: var(--pm-fg); }
+  html body #layout-menu #taskmenu a.selected, html body #layout-menu #taskmenu a.selected:hover {
+    background: var(--pm-sel); color: var(--pm-fg); font-weight: 700;
+  }
+  html body #layout-menu #taskmenu .action-buttons a { background: var(--pm-hover); color: var(--pm-fg); }
+  html body #layout-menu #taskmenu a.logout, html body #layout-menu #taskmenu a.logout:hover { color: var(--pm-logout) !important; }
+  html body #layout-menu #taskmenu a:focus:not(:focus-visible) { outline: 0 !important; box-shadow: none !important; }
+  html body #layout-menu #taskmenu a:focus-visible { outline: 2px solid var(--pm-focus) !important; outline-offset: -2px; }
+}
+
+/* Menu toolbar kanan (Tutup, Balas, ...) dan popover lain pada layar kecil dan ponsel */
+html.layout-small .popover:not(.select-menu), html.layout-phone .popover:not(.select-menu) {
+  background: var(--surface); color: var(--text); border: 0; box-shadow: -6px 0 24px rgba(0, 0, 0, .3);
+}
+html.layout-small #layout-menu.popover, html.layout-phone #layout-menu.popover { box-shadow: 6px 0 24px rgba(0, 0, 0, .35); }
+html.layout-small .popover:not(.select-menu):not(#layout-menu) .popover-header,
+html.layout-phone .popover:not(.select-menu):not(#layout-menu) .popover-header {
+  background: var(--brand); color: var(--on-brand); border: 0; font-weight: 500;
+}
+html.layout-small .popover:not(.select-menu):not(#layout-menu) .popover-header a,
+html.layout-phone .popover:not(.select-menu):not(#layout-menu) .popover-header a { color: var(--on-brand); }
+html.layout-small .popover:not(.select-menu):not(#layout-menu) .popover-header a:focus-visible,
+html.layout-phone .popover:not(.select-menu):not(#layout-menu) .popover-header a:focus-visible { outline-color: var(--on-brand) !important; }
+html.layout-small .popover:not(#layout-menu) .popover-body, html.layout-phone .popover:not(#layout-menu) .popover-body {
+  background: var(--surface); padding: 6px 8px;
+}
+html.layout-small .popover:not(#layout-menu) .listing, html.layout-phone .popover:not(#layout-menu) .listing { background: transparent; }
+html.layout-small .popover:not(#layout-menu) .listing li, html.layout-phone .popover:not(#layout-menu) .listing li,
+html.layout-small .popover:not(#layout-menu) .listing li:last-child, html.layout-phone .popover:not(#layout-menu) .listing li:last-child {
+  background: transparent; border: 0; border-radius: 12px;
+}
+html.layout-small .popover:not(#layout-menu) .listing li a, html.layout-phone .popover:not(#layout-menu) .listing li a {
+  min-height: 48px; border: 0; border-radius: 12px; background: transparent; color: var(--text); outline: 0;
+}
+html.layout-small .popover:not(#layout-menu) .listing li a .inner, html.layout-phone .popover:not(#layout-menu) .listing li a .inner {
+  display: inline; color: inherit; font-size: 1rem;
+}
+html.layout-small .popover:not(#layout-menu) .listing li a:before, html.layout-phone .popover:not(#layout-menu) .listing li a:before {
+  color: var(--brand);
+}
+html.layout-small .popover:not(#layout-menu) .listing li a:not(.disabled):hover,
+html.layout-phone .popover:not(#layout-menu) .listing li a:not(.disabled):hover,
+html.layout-small .popover:not(#layout-menu) .listing li a:not(.disabled):active,
+html.layout-phone .popover:not(#layout-menu) .listing li a:not(.disabled):active { background: var(--brand-soft); color: var(--brand); }
+html.layout-small .popover:not(#layout-menu) .listing li a.disabled, html.layout-phone .popover:not(#layout-menu) .listing li a.disabled { opacity: .45; }
+/* panah di akhir baris dan tombol dropdown: tanpa lingkaran abu-abu */
+html.layout-small .popover:not(#layout-menu) .listing li a[aria-haspopup]:after,
+html.layout-phone .popover:not(#layout-menu) .listing li a[aria-haspopup]:after,
+html.layout-small .popover:not(#layout-menu) .listing li a.dropdown:after,
+html.layout-phone .popover:not(#layout-menu) .listing li a.dropdown:after {
+  background: transparent !important; border-radius: 0; color: var(--muted); }
+html.layout-small .popover:not(#layout-menu) .dropbutton, html.layout-phone .popover:not(#layout-menu) .dropbutton,
+html.layout-small .popover:not(#layout-menu) .dropbutton a.dropdown, html.layout-phone .popover:not(#layout-menu) .dropbutton a.dropdown,
+html.layout-small .popover:not(#layout-menu) .dropbutton:not(.disabled):hover, html.layout-phone .popover:not(#layout-menu) .dropbutton:not(.disabled):hover {
+  background: transparent; border-radius: 12px;
+}
+html.layout-small .popover:not(#layout-menu) .dropbutton a.dropdown:hover, html.layout-phone .popover:not(#layout-menu) .dropbutton a.dropdown:hover {
+  background: var(--brand-soft);
+}
+html.layout-small .popover:not(#layout-menu) .listing li.separator, html.layout-phone .popover:not(#layout-menu) .listing li.separator {
+  background: transparent; color: var(--muted); border-bottom: 1px solid var(--line); border-radius: 0;
+}
+html.layout-small .popover:not(#layout-menu) .listing li a:focus:not(:focus-visible),
+html.layout-phone .popover:not(#layout-menu) .listing li a:focus:not(:focus-visible) { outline: 0 !important; border-left-color: transparent; }
+html.layout-small .popover-overlay, html.layout-phone .popover-overlay { background: rgba(0, 0, 0, .5); }
+html.dark-mode.layout-small .popover:not(.select-menu):not(#layout-menu), html.dark-mode.layout-phone .popover:not(.select-menu):not(#layout-menu) {
+  background: var(--surface); border: 0;
+}
+
+/* Tulis surel di ponsel: label (Pengirim, Penerima, Cc, Bcc, Judul) di atas kolomnya, tidak terpotong.
+   Bootstrap memberi label col-2 (sekitar 16% lebar), terlalu sempit untuk "Pengirim". */
+@media (max-width: 600px) {
+  #compose-headers .compose-headers .form-group.row { flex-direction: column; flex-wrap: nowrap; align-items: stretch; margin-bottom: .5rem; }
+  #compose-headers .compose-headers .form-group.row > .col-form-label,
+  #compose-headers .compose-headers .form-group.row > [class*="col-"] {
+    flex: 0 0 auto; width: 100%; max-width: 100%; min-width: 0;
+  }
+  #compose-headers .compose-headers .form-group.row > label.col-form-label {
+    padding: 0 0 .2rem; font-size: .85rem; font-weight: 500; color: var(--muted); white-space: normal; overflow: visible; text-overflow: clip;
+  }
 }
 
 /* Pemberitahuan status akun (branding.php): kartu tetap di kiri bawah, di atas daftar. Tanpa JS tetap terbaca. */

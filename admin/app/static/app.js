@@ -124,4 +124,29 @@
     }
   });
   Array.prototype.forEach.call(document.querySelectorAll("[data-quota-unit]"), syncQuota);
+  // ---- laci menu di layar sempit ----
+  var navBtn = document.querySelector("[data-nav-toggle]");
+  var navDrawer = document.querySelector("[data-nav-drawer]");
+  function setNav(open, returnFocus) {
+    if (!navBtn || !navDrawer) { return; }
+    navDrawer.classList.toggle("open", open);
+    navBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    navBtn.setAttribute("aria-label", open ? "Tutup menu" : "Buka menu");
+    if (open) {
+      var first = navDrawer.querySelector("a, button, summary");
+      if (first) { first.focus(); }
+    } else if (returnFocus) { navBtn.focus(); }
+  }
+  if (navBtn && navDrawer) {
+    navBtn.addEventListener("click", function () { setNav(navBtn.getAttribute("aria-expanded") !== "true", true); });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && navBtn.getAttribute("aria-expanded") === "true") { setNav(false, true); }
+    });
+    document.addEventListener("click", function (ev) {
+      if (navBtn.getAttribute("aria-expanded") === "true" && !navDrawer.contains(ev.target) && !navBtn.contains(ev.target)) { setNav(false, false); }
+    });
+    if (window.matchMedia) {
+      window.matchMedia("(min-width: 721px)").addEventListener("change", function (m) { if (m.matches) { setNav(false, false); } });
+    }
+  }
 })();

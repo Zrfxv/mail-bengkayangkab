@@ -1,6 +1,7 @@
 (function () {
   "use strict";
   var KEY = "panel-theme", root = document.documentElement;
+  root.classList.add("js");
   function stored() {
     try { var v = window.localStorage.getItem(KEY); return v === "dark" || v === "light" ? v : null; } catch (e) { return null; }
   }

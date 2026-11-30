@@ -74,6 +74,10 @@ def page(title, body, ctx, active="", actions="", center=False):
                '<div class="menu">%s</div></details>') % (links, THEME_BTN, e(ctx["user"]), e(ctx["role"]), menu)
     else:
         nav = '<span class="grow"></span>' + THEME_BTN
+    # Laci menu: di layar sempit tombol hamburger membuka laci (app.js). Tanpa JS semua tautan tetap terlihat.
+    nav = ('<button type="button" class="navtoggle" data-nav-toggle aria-expanded="false" aria-controls="navdrawer" '
+           'aria-label="Buka menu"><span class="bars" aria-hidden="true"></span></button>'
+           '<div class="drawer" id="navdrawer" data-nav-drawer>%s</div>') % nav
     flash = ""
     for i, (kind, text, secret) in enumerate(ctx.get("flash", [])):
         sec = ""
@@ -339,7 +343,8 @@ def _autosuspend_card(ctx, a, em):
         if hb != "ok":
             warn = '<p class="flash err">Skrip deteksi di mailserver tidak terlihat aktif, penangguhan otomatis mungkin tidak berjalan. Lihat docs/AKUN-SPAM.md.</p>'
         lim = lambda n, unit: ("%d %s" % (n, unit)) if n else "mati"
-        out += ('<p class="muted">Batas penangguhan otomatis: %s, %s, per surel %s. Tindakan: %s.%s</p>%s' % (
+        out += ('<section class="card autocfg" aria-labelledby="h-autocfg"><h2 id="h-autocfg">Batas penangguhan otomatis</h2>'
+                '<p class="muted">Batas penangguhan otomatis: %s, %s, per surel %s. Tindakan: %s.%s</p>%s</section>' % (
             lim(cfg.get("hour", 0), "penerima/jam"), lim(cfg.get("day", 0), "penerima/24 jam"), lim(cfg.get("msg", 0), "penerima"),
             "tahan" if cfg.get("action") == "hold" else "tangguhkan",
             (" Dikecualikan: %s." % e(", ".join(cfg["exempt"]))) if cfg.get("exempt") else "", warn))
@@ -348,20 +353,23 @@ def _autosuspend_card(ctx, a, em):
 
 def _restrictions_card(ctx, a, em):
     cur = {"send": a.get("send", "allow"), "receive": a.get("receive", "allow"), "login": "suspend" if a["disabled"] else "allow"}
+    badges = "".join('<span class="tag %s">%s: %s</span>' % ("on" if cur[key] == "allow" else "off", e(label), _STATE_TEXT[cur[key]])
+                     for key, label, _o in RESTRICTIONS)
+    summary = '<div class="restrict-now" aria-label="Status saat ini">%s</div>' % badges
     if ctx["role"] != "superadmin":
-        items = "".join('<li>%s: <strong>%s</strong></li>' % (e(label), _STATE_TEXT[cur[key]]) for key, label, _o in RESTRICTIONS)
-        return ('<section class="card" aria-labelledby="h-batas"><h2 id="h-batas">Pembatasan</h2><ul class="plain">%s</ul>'
-                '<p class="muted">Hanya superadmin yang dapat mengubah pembatasan.</p></section>' % items)
+        return ('<section class="card" aria-labelledby="h-batas"><h2 id="h-batas">Pembatasan</h2>%s'
+                '<p class="muted">Hanya superadmin yang dapat mengubah pembatasan.</p></section>' % summary)
     groups = []
     for key, label, opts in RESTRICTIONS:
         radios = "".join(
-            '<label class="opt"><input type="radio" name="%s" value="%s"%s><span><strong>%s</strong><small class="muted">%s</small></span></label>' % (
-                key, v, " checked" if cur[key] == v else "", t, e(d)) for v, t, d in opts)
-        groups.append('<fieldset class="restrict"><legend>%s</legend>%s</fieldset>' % (label, radios))
+            '<label class="opt%s"><input type="radio" name="%s" value="%s"%s><span class="opt-text"><strong>%s</strong>'
+            '<small>%s</small></span></label>' % (
+                " danger" if v != "allow" else "", key, v, " checked" if cur[key] == v else "", t, e(d)) for v, t, d in opts)
+        groups.append('<fieldset class="restrict"><legend>%s</legend><div class="opts">%s</div></fieldset>' % (label, radios))
     return ('<form method="post" action="/account/restrictions" class="card" data-confirm="Terapkan pembatasan ini ke akun?" aria-labelledby="h-batas">%s'
-            '<input type="hidden" name="email" value="%s"><h2 id="h-batas">Pembatasan</h2>'
+            '<input type="hidden" name="email" value="%s"><h2 id="h-batas">Pembatasan</h2>%s'
             '<p class="muted">Untuk menghentikan akun yang tiba-tiba mengirim spam: tangguhkan atau tahan pengiriman, lalu atur ulang kata sandi.</p>'
-            '<div class="restrict-grid">%s</div><button class="btn" type="submit">Simpan pembatasan</button></form>') % (csrf_field(ctx), em, "".join(groups))
+            '<div class="restrict-grid">%s</div><button class="btn" type="submit">Simpan pembatasan</button></form>') % (csrf_field(ctx), em, summary, "".join(groups))
 
 
 def account_page(ctx, a):
